@@ -281,21 +281,6 @@ namespace VibrantbitLauncher.Services
         public string EasyTierNetworkKey { get; set; } = string.Empty;
 
         /// <summary>
-        /// CurseForge Core API 密钥（请求头 <c>x-api-key</c>）。
-        ///
-        /// <para>
-        /// 由用户自己去 <c>console.curseforge.com</c> 申请后填写，**不预置、不分发**：
-        /// CurseForge 的 API 条款禁止公开与转授密钥，而本项目是 AGPL 开源，
-        /// 编进二进制就等于公开 —— 很快会被吊销。所以只能存本地。
-        /// </para>
-        ///
-        /// <para>
-        /// 和联机密钥一样，导出配置备份时会被排除掉（见 <c>SettingsBackupService.Excluded</c>）。
-        /// </para>
-        /// </summary>
-        public string CurseForgeApiKey { get; set; } = string.Empty;
-
-        /// <summary>
         /// 联机页「局域网联机模组」上次选中的实例 id。
         /// 存 id 而不是索引 —— 实例会被装、被删、被改名，索引下次就对不上了。
         /// </summary>
@@ -814,9 +799,8 @@ namespace VibrantbitLauncher.Services
                 JavaRuntimeRoot = Current.JavaRuntimeRoot,
 
                 // 密钥不属于「界面偏好」，恢复默认不该把它们清掉 ——
-                // 清掉联机密钥等于把房间拆了，清掉 CurseForge 密钥等于让用户重去申请一次。
+                // 清掉联机密钥等于把房间拆了。
                 EasyTierNetworkKey = Current.EasyTierNetworkKey,
-                CurseForgeApiKey = Current.CurseForgeApiKey,
 
                 IsFirstRun = Current.IsFirstRun,
                 PerformanceModeAsked = Current.PerformanceModeAsked,

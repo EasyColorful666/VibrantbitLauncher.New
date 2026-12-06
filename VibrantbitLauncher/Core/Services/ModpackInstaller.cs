@@ -501,9 +501,8 @@ public static class ModpackInstaller
         if (refs.Count > 0 && !CurseForgeApi.IsConfigured)
         {
             warnings.Add(
-                $"这个整合包里有 {refs.Count} 个模组要用 CurseForge 的接口取下载地址，"
-                + "而现在还没填 API 密钥（设置 → 网络）。本次会装好实例与加载器，模组请手动补齐；"
-                + "填好密钥后重新装一次就能自动下载");
+                $"这个整合包里有 {refs.Count} 个模组要通过 CurseForge 的接口取下载地址，"
+                + "而这个版本没有内置密钥。本次会装好实例与加载器，模组请手动补齐");
         }
 
         // CurseForge 的覆盖层固定叫 overrides

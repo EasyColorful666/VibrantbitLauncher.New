@@ -358,7 +358,7 @@ public sealed class ModDetailPage : ShellPage
     private async Task<string?> FillCurseForgeEntriesAsync(string projectId)
     {
         if (!CurseForgeApi.IsConfigured)
-            return "还没有填 CurseForge API 密钥，到「设置 → 网络」填一个就能看到文件列表";
+            return "这个版本没有内置 CurseForge 密钥，看不到这个项目的文件列表";
 
         if (!int.TryParse(projectId, out var modId) || modId <= 0)
             return "这个项目的编号不是 CurseForge 的格式";

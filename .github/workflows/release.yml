@@ -119,14 +119,32 @@ jobs:
           echo "本次构建版本：${VERSION}（csproj: ${CS_VERSION}）"
 
       # 单文件 + 框架依赖 + 载荷内嵌，形态全在 csproj 里，这里只指定 RID 与版本。
+      #
+      # CurseForge 密钥从仓库 secret 传进来，编成程序集元数据。**不能写进源码**：
+      # 仓库是公开的，源码里出现密钥就等于公开密钥，会被 CurseForge 吊销。
+      # secret 没配时不传（展开成空），CurseForge 功能会提示「这个版本没有内置密钥」，
+      # 其余功能不受影响 —— 新 fork 的仓库不用改 workflow 也能构建。
       - name: 发布 ${{ matrix.rid }}
         shell: bash
+        env:
+          CF_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: |
           set -euo pipefail
+
+          # 不用数组：macOS runner 的 /bin/bash 是 3.2，空数组展开配 set -u 会报 unbound variable
+          EXTRA=""
+          if [ -n "${CF_KEY:-}" ]; then
+            EXTRA="-p:CurseForgeApiKey=${CF_KEY}"
+            echo "CurseForge 密钥：已注入（长度 ${#CF_KEY}）"
+          else
+            echo "::notice::没有配置 CURSEFORGE_API_KEY，本次构建不含 CurseForge 密钥"
+          fi
+
           dotnet publish "$PROJECT" \
             -c Release \
             -r ${{ matrix.rid }} \
             -p:Version=${{ steps.meta.outputs.version }} \
+            ${EXTRA} \
             -o "out/${{ matrix.rid }}" \
             --nologo
 

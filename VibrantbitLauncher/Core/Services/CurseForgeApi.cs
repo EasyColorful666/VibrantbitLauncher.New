@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -78,10 +79,53 @@ namespace VibrantbitLauncher.Services
 
         // ==================== 配置 ====================
 
-        /// <summary>当前设置里的密钥（去掉首尾空白）。</summary>
-        public static string ApiKey => (SettingsService.Current.CurseForgeApiKey ?? string.Empty).Trim();
+        /// <summary>
+        /// 内置密钥的来源。
+        ///
+        /// <para>
+        /// 构建时由 <c>-p:CurseForgeApiKey=...</c> 注入成程序集元数据
+        /// （见 csproj 里的 <c>AssemblyMetadataAttribute</c>），运行期反射读出来。
+        /// **不写进源码**：仓库是公开的，源码里出现密钥就等于公开密钥，
+        /// 会被 CurseForge 吊销，也会让整个项目被拉黑。
+        /// </para>
+        ///
+        /// <para>发布流程在 GitHub Actions 里从 secret 传进来，本地构建则用命令行参数。</para>
+        /// </summary>
+        private static readonly Lazy<string> EmbeddedKey = new(ReadEmbeddedKey);
 
-        /// <summary>有没有配密钥。没配就不该发请求，直接给用户一句「去哪儿填」。</summary>
+        private static string ReadEmbeddedKey()
+        {
+            foreach (var attribute in typeof(CurseForgeApi).Assembly
+                         .GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>())
+            {
+                if (attribute.Key == "CurseForgeApiKey" && !string.IsNullOrWhiteSpace(attribute.Value))
+                    return attribute.Value.Trim();
+            }
+
+            return string.Empty;
+        }
+        /// <summary>
+        /// 当前可用的密钥。
+        ///
+        /// <para>
+        /// 优先级：<c>VBL_CF_KEY</c> 环境变量 → 构建时注入的内置密钥。
+        /// 留环境变量这条是为了排查问题（换一个密钥试试、或临时用自己的额度），
+        /// 不用为了试一次就重新编译。
+        /// </para>
+        /// </summary>
+        public static string ApiKey
+        {
+            get
+            {
+                var fromEnvironment = Environment.GetEnvironmentVariable("VBL_CF_KEY");
+                if (!string.IsNullOrWhiteSpace(fromEnvironment))
+                    return fromEnvironment.Trim();
+
+                return EmbeddedKey.Value;
+            }
+        }
+
+        /// <summary>有没有密钥。没有就不发请求，直接给用户一句可读的说明。</summary>
         public static bool IsConfigured => ApiKey.Length > 0;
 
         // ==================== HTTP ====================
@@ -144,8 +188,8 @@ namespace VibrantbitLauncher.Services
             var key = ApiKey;
             if (key.Length == 0)
                 throw new CurseForgeException(
-                    "还没有填 CurseForge API 密钥。到「设置 → 网络 → CurseForge API 密钥」填一个，"
-                    + "申请地址 console.curseforge.com（免费，登录后在 API Keys 里建）。",
+                    "这个版本没有内置 CurseForge 密钥，所以取不到 CurseForge 的数据。"
+                    + "换用带密钥的正式发布包，或设置环境变量 VBL_CF_KEY 后再试。",
                     null);
 
             Exception? last = null;

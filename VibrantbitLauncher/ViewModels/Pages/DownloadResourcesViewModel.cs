@@ -503,7 +503,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
             // 在开头打戳：这次加载「刚发生过」，紧随其后的自动刷新请求应当被跳过。
             _lastDataLoadUtc = DateTime.UtcNow;
 
-            // CurseForge 必须有密钥。没配时不能只说「没有匹配的资源」——
+            // CurseForge 必须有密钥（构建时注入）。没有时不能只说「没有匹配的资源」——
             // 用户会以为筛选条件太窄，反复改筛选，永远试不出来。
             if (SelectedSource == SourceCurseForge && !CurseForgeApi.IsConfigured)
             {
@@ -511,8 +511,8 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 TotalHits = 0;
                 _nextOffset = 0;
                 HasError = true;
-                ErrorText = "还没有填 CurseForge API 密钥。到「设置 → 网络 → CurseForge API 密钥」填一个即可"
-                            + "（console.curseforge.com 免费申请），这里就能搜到那边的资源。";
+                ErrorText = "这个版本没有内置 CurseForge 密钥，所以搜不了 CurseForge 的资源。"
+                            + "换用正式发布包即可，Modrinth 那边不受影响。";
                 OnPropertyChanged(nameof(CountText));
                 OnPropertyChanged(nameof(CanLoadMore));
                 return;

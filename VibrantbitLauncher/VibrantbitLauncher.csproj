@@ -35,6 +35,16 @@
     <!-- 只要中英两种语言资源，其余卫星程序集全部丢掉。 -->
     <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
 
+    <!--
+      ===== CurseForge 密钥（构建时注入）=====
+      密钥**不进源码**：仓库是公开的，源码里出现密钥就等于公开密钥，会被 CurseForge 吊销。
+      发布流程从 GitHub Actions 的 secret 传进来：
+          dotnet publish ... -p:CurseForgeApiKey=${{ secrets.CURSEFORGE_API_KEY }}
+      本地构建同理，命令行加 -p:CurseForgeApiKey=xxx 即可；不传就是空，CurseForge 相关功能
+      会明确提示「这个版本没有内置密钥」，Modrinth 不受影响。
+    -->
+    <CurseForgeApiKey Condition="'$(CurseForgeApiKey)' == ''"></CurseForgeApiKey>
+
     <!-- 发布包里不带调试符号 / XML 文档。 -->
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
@@ -94,6 +104,18 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
     <DebugType>embedded</DebugType>
   </PropertyGroup>
+
+  <!--
+    CurseForge 密钥写成程序集元数据，运行期由 CurseForgeApi 反射读出来。
+    用 AssemblyMetadata 而不是「生成一个 .cs」：单文件发布会把属性一起编译进去，
+    不需要额外维护代码生成步骤，也不会在源码树里留下带密钥的文件。
+  -->
+  <ItemGroup Condition="'$(CurseForgeApiKey)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>CurseForgeApiKey</_Parameter1>
+      <_Parameter2>$(CurseForgeApiKey)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
