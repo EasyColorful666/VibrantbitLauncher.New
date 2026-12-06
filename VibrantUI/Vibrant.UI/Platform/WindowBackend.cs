@@ -87,6 +87,9 @@ public abstract class WindowBackend
 
     public virtual void RemoveTrayIcon() { }
 
+    /// <summary>从托盘图标弹一条提示（Windows 上是系统通知 / 气泡，别的平台没有）。</summary>
+    public virtual void ShowTrayBalloon(string title, string message) { }
+
     /// <summary>把窗口收进托盘（隐藏，不销毁）。</summary>
     public virtual void HideToTray() { }
 
@@ -152,6 +155,23 @@ public abstract class WindowBackend
     protected void RaiseCloseRequested() => CloseRequested?.Invoke();
 
     public abstract void Show();
+
+    /// <summary>
+    /// 窗口出场动效（飞入 + 淡入）。由 <see cref="Application"/> 在窗口显示之后调一次。
+    ///
+    /// <para>
+    /// 做在窗口层而不是界面层：动的是窗口在屏幕上的位置与整窗透明度，
+    /// 界面树完全不用知道这件事，也就不必为"每一页"再写一遍进场。
+    /// 后端做不到（X11 / 离屏）时就什么也不发生。
+    /// </para>
+    /// </summary>
+    public virtual void PlayIntro() { }
+
+    /// <summary>推进出场动效，返回 true 表示还要下一帧。</summary>
+    public virtual bool TickIntro(double dt) => false;
+
+    /// <summary>出场动效是否还在播。</summary>
+    public virtual bool IntroActive => false;
 
     /// <summary>消息循环。<paramref name="idle"/> 每轮调一次，返回 true 表示马上还要一帧。</summary>
     public abstract void Run(Func<bool> idle);

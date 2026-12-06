@@ -21,6 +21,27 @@ public enum Placement
 }
 
 /// <summary>
+/// 浮层进场方式。
+///
+/// <para>
+/// 默认是 <see cref="Fly"/>：所有对话框、菜单、抽屉一出现就自带"从上往下飞入 + 淡入 +
+/// 落定回弹"。写在各处业务代码里的弹窗不必知道这件事 —— 动效统一在
+/// <see cref="Popup"/> 里做，才不会出现"这个窗口有动画、那个没有"。
+/// </para>
+/// </summary>
+public enum PopupIntro
+{
+    /// <summary>不动，直接出现。</summary>
+    None,
+
+    /// <summary>只淡入（跟着指针走的提示气泡用这个，位移会显得晃）。</summary>
+    Fade,
+
+    /// <summary>飞入 + 淡入 + 回弹。</summary>
+    Fly
+}
+
+/// <summary>
 /// 浮层容器。自己铺满整个窗口（这样"点外面"能被它吃到），内部把子元素摆到锚点旁边。
 ///
 /// <para>
@@ -31,6 +52,12 @@ public enum Placement
 public class Popup : Element
 {
     private Element? _child;
+
+    /// <summary>进场动画的时长（秒）。加上回弹，比"进场 250ms"多一点点。</summary>
+    private const double IntroSeconds = 0.26;
+
+    /// <summary>进场进度 0..1。1 = 已落定。</summary>
+    private double _introT = 0.001;
 
     public Element? Child
     {
@@ -66,6 +93,9 @@ public class Popup : Element
 
     /// <summary>离窗口边缘的最小距离。</summary>
     public double EdgePadding { get; set; } = 8;
+
+    /// <summary>进场方式。默认飞入 + 回弹；提示气泡那种跟随指针的改成 <see cref="PopupIntro.Fade"/>。</summary>
+    public PopupIntro Intro { get; set; } = PopupIntro.Fly;
 
     public event Action? Closed;
 
@@ -145,11 +175,31 @@ public class Popup : Element
 
     protected override void RenderCore(RenderContext ctx)
     {
+        var progress = EnterProgress();
+        var alpha = progress >= 1 ? 1 : Math.Clamp(progress / 0.5, 0, 1);
+
+        // 遮罩不跟着位移走：整块平移会在窗口上下留出一条没被盖住的缝
         if (Scrim is { A: > 0 } scrim)
-            ctx.FillRect(new Rect(0, 0, Bounds.Width, Bounds.Height), scrim);
+        {
+            ctx.FillRect(
+                new Rect(0, 0, Bounds.Width, Bounds.Height),
+                alpha < 1 ? scrim.WithAlpha((byte)Math.Round(scrim.A * alpha)) : scrim);
+        }
 
         if (_child is null)
             return;
+
+        var dy = progress < 1 && Intro == PopupIntro.Fly && Motion.MovementEnabled
+            ? FlyOffset(progress)
+            : 0;
+
+        var moved = dy != 0;
+
+        if (moved)
+            ctx.Push(0, dy);
+
+        if (alpha < 1)
+            ctx.PushOpacity(alpha);
 
         if (ShowShadow)
         {
@@ -161,6 +211,35 @@ public class Popup : Element
         }
 
         _child.Render(ctx);
+
+        if (alpha < 1)
+            ctx.Pop();
+
+        if (moved)
+            ctx.Pop();
+    }
+
+    /// <summary>
+    /// 进场进度。关闭动效 / 离屏截图时恒为 1，界面直接是落定态 ——
+    /// 截图只排一两次版就拍，播到一半的弹窗会以半透明出现在图里。
+    /// </summary>
+    private double EnterProgress()
+        => Intro == PopupIntro.None || !Motion.AnimationEnabled || Motion.Instant ? 1 : _introT;
+
+    /// <summary>
+    /// 飞入偏移：前 70% 从上方 18px 落到位置，剩下 30% 往下弹 4px 再收回来。
+    ///
+    /// <para>
+    /// 回弹是单独一段而不是套 easeOutBack：easeOutBack 的过冲量跟距离绑死，
+    /// 距离一小（18px）就只剩一两像素的"抖"，看着像卡顿而不是弹跳。
+    /// </para>
+    /// </summary>
+    private static double FlyOffset(double progress)
+    {
+        if (progress <= 0.7)
+            return -18 * (1 - Anim.EaseOut(progress / 0.7));
+
+        return 4 * Math.Sin((progress - 0.7) / 0.3 * Math.PI);
     }
 
     public override Element? HitTest(Point point)
@@ -182,7 +261,24 @@ public class Popup : Element
         return HitTestMode == HitTestMode.None ? null : this;
     }
 
-    public override bool Tick(double dt) => _child?.Tick(dt) ?? false;
+    /// <summary>
+    /// 推进进场动画。返回 true 就还有下一帧 —— 少了这个返回值，
+    /// 弹窗会停在第一帧的"半透明 + 偏移"状态上，看着像个画错的控件。
+    /// </summary>
+    public override bool Tick(double dt)
+    {
+        var alive = _child?.Tick(dt) ?? false;
+
+        if (Intro != PopupIntro.None && Motion.AnimationEnabled && !Motion.Instant && _introT < 1)
+        {
+            var duration = Math.Max(0.10, IntroSeconds / Math.Max(0.25, Motion.SpeedFactor));
+            _introT = Math.Min(1, _introT + dt / duration);
+            InvalidateRender();
+            alive = true;
+        }
+
+        return alive;
+    }
 }
 
 /// <summary>菜单项。左侧图标、文字、右侧快捷键。</summary>

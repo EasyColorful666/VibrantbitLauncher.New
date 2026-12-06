@@ -87,6 +87,9 @@ internal static class UiMessages1
         d["显示主界面"] = "Show the main window";
         d["断开联机（停止虚拟网络）"] = "Disconnect (stop the virtual network)";
         d["退出启动器"] = "Quit launcher";
+        d["启动器还在后台运行"] = "The launcher is still running";
+        d["图标在任务栏右下角。Windows 11 可能把它收在 ^ 里，右键图标可以退出。"] =
+            "The icon sits at the bottom-right of the taskbar. Windows 11 may tuck it into the ^ overflow — right-click it to quit.";
 
         // ===== 启动失败 =====
         d["启动器遇到未处理的错误"] = "The launcher hit an unexpected error";

@@ -67,6 +67,16 @@ public sealed class Win32Backend : WindowBackend
     private bool _trayPending;
     private string? _trayIconFile;
 
+    /// <summary>通知区域重建广播（<c>TaskbarCreated</c>）。0 表示还没问系统要过。</summary>
+    private static uint _taskbarCreatedMessage;
+
+    // ===== 出场动效 =====
+    private bool _introActive;
+    private bool _introLayered;
+    private double _introT;
+    private RECT _introFrom;
+    private RECT _introTo;
+
     /// <summary>自检用：窗口一共真正重绘过几次。小于 2 说明画面很可能停在首帧半成品上。</summary>
     public override int PaintCount => _paintCount;
 
@@ -220,6 +230,10 @@ public sealed class Win32Backend : WindowBackend
         UpdateWindow(_hwnd);
         SetForegroundWindow(_hwnd);
 
+        // 通知区域被重启后系统会广播这条消息，图标得重新 ADD 一次。
+        // 消息号运行时才分配，所以在这里问一次、留在静态字段里给 WndProc 用。
+        _taskbarCreatedMessage = RegisterWindowMessageW("TaskbarCreated");
+
         // 托盘是在 Shell.Start() 里挂的，那时窗口还没建（_hwnd 是 0），
         // Shell_NotifyIcon 需要窗口句柄，所以那时候挂不上。窗口一建好就补一次。
         if (_trayPending)
@@ -251,6 +265,131 @@ public sealed class Win32Backend : WindowBackend
     }
 
     public override bool SupportsTray => true;
+
+    // ===== 主窗口出场：飞入 + 淡入 =====
+
+    public override bool IntroActive => _introActive;
+
+    /// <summary>
+    /// 从右下斜着飞进来，同时整窗由透变实。
+    ///
+    /// <para>
+    /// 用分层窗口（<c>WS_EX_LAYERED</c> + <c>LWA_ALPHA</c>）做透明度：我们自己的像素是
+    /// BitBlt 上去的，系统不参与合成，只有分层窗口能让整块画面统一变淡。
+    /// 动的是**窗口在屏幕上的位置**，界面树完全不知情 —— 这样每一页都不必再写一遍进场。
+    /// </para>
+    /// </summary>
+    public override void PlayIntro()
+    {
+        if (_hwnd == IntPtr.Zero || _closed || _introActive)
+            return;
+
+        // 性能模式 / 减少动效 / 离屏截图：直接落定，别留中间态
+        if (!Motion.AnimationEnabled || !Motion.MovementEnabled || Motion.Instant)
+            return;
+
+        if (!GetWindowRect(_hwnd, out var rect))
+            return;
+
+        // 位移按缩放折算：150% 缩放下 40 逻辑像素才是 40，否则只是屏幕上的 27 像素，看不出来
+        var dx = (int)Math.Round(44 * Math.Max(1, _scale));
+        var dy = (int)Math.Round(34 * Math.Max(1, _scale));
+
+        _introTo = rect;
+        _introFrom = new RECT
+        {
+            Left = rect.Left + dx,
+            Top = rect.Top + dy,
+            Right = rect.Right + dx,
+            Bottom = rect.Bottom + dy
+        };
+
+        _introT = 0;
+        _introActive = true;
+        _introLayered = EnableLayered(true);
+
+        // 先挪到起点、再压到近乎透明，然后才开始计时：顺序反了会先闪一帧全不透明的窗口
+        SetWindowPos(_hwnd, IntPtr.Zero, _introFrom.Left, _introFrom.Top, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+        if (_introLayered)
+            SetLayeredWindowAttributes(_hwnd, 0, 24, LWA_ALPHA);
+    }
+
+    public override bool TickIntro(double dt)
+    {
+        if (!_introActive)
+            return false;
+
+        // 窗口一被最大化 / 拖过尺寸，起点就作废了，直接落定
+        if (_hwnd == IntPtr.Zero || _closed || IsZoomed(_hwnd))
+        {
+            EndIntro();
+            return false;
+        }
+
+        // 300ms 一档，速度倍率调快时同步缩短
+        var duration = Math.Max(0.12, 0.30 / Math.Max(0.25, Motion.SpeedFactor));
+        _introT = Math.Min(1, _introT + dt / duration);
+
+        var k = Anim.EaseOut(_introT);
+
+        var x = (int)Math.Round(_introFrom.Left + (_introTo.Left - _introFrom.Left) * k);
+        var y = (int)Math.Round(_introFrom.Top + (_introTo.Top - _introFrom.Top) * k);
+
+        SetWindowPos(_hwnd, IntPtr.Zero, x, y, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+        if (_introLayered)
+            SetLayeredWindowAttributes(_hwnd, 0, (byte)Math.Clamp(Math.Round(255 * k), 0, 255), LWA_ALPHA);
+
+        if (_introT >= 1)
+        {
+            EndIntro();
+            return false;
+        }
+
+        return true;
+    }
+
+    private void EndIntro()
+    {
+        _introActive = false;
+        _introT = 1;
+
+        if (_hwnd != IntPtr.Zero && !_closed)
+        {
+            SetWindowPos(_hwnd, IntPtr.Zero, _introTo.Left, _introTo.Top, 0, 0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+            if (_introLayered)
+                SetLayeredWindowAttributes(_hwnd, 0, 255, LWA_ALPHA);
+        }
+
+        // 分层样式一定要摘掉：留着的话窗口归 DWM 合成，ClearType 全没了，文字会发灰
+        if (_introLayered)
+        {
+            EnableLayered(false);
+            _introLayered = false;
+        }
+    }
+
+    private bool EnableLayered(bool on)
+    {
+        if (_hwnd == IntPtr.Zero)
+            return false;
+
+        var style = GetWindowLongPtr(_hwnd, GWL_EXSTYLE).ToInt64();
+        var wanted = on
+            ? style | WS_EX_LAYERED
+            : style & ~(long)WS_EX_LAYERED;
+
+        if (wanted == style)
+            return on;
+
+        SetWindowLongPtr(_hwnd, GWL_EXSTYLE, new IntPtr(wanted));
+        return on;
+    }
 
     public override void SetTrayIcon(byte[] icoBytes, string tooltip)
     {
@@ -304,7 +443,9 @@ public sealed class Win32Backend : WindowBackend
             uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage = TrayCallbackMessage,
             hIcon = _trayIcon,
-            szTip = _trayTooltip.Length > 120 ? _trayTooltip[..120] : _trayTooltip
+            szTip = _trayTooltip.Length > 120 ? _trayTooltip[..120] : _trayTooltip,
+            szInfo = string.Empty,
+            szInfoTitle = string.Empty
         };
         data.cbSize = Marshal.SizeOf<NOTIFYICONDATA>();
 
@@ -321,6 +462,48 @@ public sealed class Win32Backend : WindowBackend
         }
     }
 
+    /// <summary>通知区域重建后把图标重新挂上（图标句柄还在，只是系统那边丢了登记）。</summary>
+    private void RecoverTrayIcon()
+    {
+        if (_trayIcon == IntPtr.Zero)
+            return;
+
+        _trayAdded = false;
+        UpdateTrayIcon();
+
+        System.Diagnostics.Trace.WriteLine($"通知区域重建，托盘图标{(_trayAdded ? "已重新挂上" : "仍然挂不上")}");
+    }
+
+    /// <summary>
+    /// 从托盘图标弹一条提示（Win10/11 上是系统通知，Win7 上是气泡）。
+    ///
+    /// <para>
+    /// 专门用来回答"托盘到底挂上没挂上"：Windows 11 默认把新应用的图标收进
+    /// 任务栏右下角的 <c>^</c> 里，用户看不到图标就会以为托盘功能没做。
+    /// 弹一次提示比在文档里写十遍"它在溢出区"有用。
+    /// </para>
+    /// </summary>
+    public override void ShowTrayBalloon(string title, string message)
+    {
+        if (_hwnd == IntPtr.Zero || !_trayAdded)
+            return;
+
+        var data = new NOTIFYICONDATA
+        {
+            hWnd = _hwnd,
+            uID = TrayIconId,
+            uFlags = NIF_INFO,
+            szTip = string.Empty,
+            szInfo = message.Length > 250 ? message[..250] : message,
+            szInfoTitle = title.Length > 60 ? title[..60] : title,
+            uTimeout = TrayBalloonTimeout,
+            dwInfoFlags = NIIF_INFO
+        };
+        data.cbSize = Marshal.SizeOf<NOTIFYICONDATA>();
+
+        Shell_NotifyIconW(NIM_MODIFY, ref data);
+    }
+
     public override void RemoveTrayIcon()
     {
         _trayPending = false;
@@ -328,7 +511,14 @@ public sealed class Win32Backend : WindowBackend
         if (!_trayAdded)
             return;
 
-        var data = new NOTIFYICONDATA { hWnd = _hwnd, uID = TrayIconId };
+        var data = new NOTIFYICONDATA
+        {
+            hWnd = _hwnd,
+            uID = TrayIconId,
+            szTip = string.Empty,
+            szInfo = string.Empty,
+            szInfoTitle = string.Empty
+        };
         data.cbSize = Marshal.SizeOf<NOTIFYICONDATA>();
         Shell_NotifyIconW(NIM_DELETE, ref data);
         _trayAdded = false;
@@ -1053,6 +1243,14 @@ public sealed class Win32Backend : WindowBackend
             self._hwnd = hwnd;
         else if (self._hwnd != hwnd)
             return DefWindowProc(hwnd, msg, wParam, lParam);
+
+        // explorer.exe 重启后通知区域是全新的一份，之前 ADD 过的图标在那边已经不存在了。
+        // 不接这条广播，用户看到的就是"启动器明明还在后台跑，托盘里却没有它"。
+        if (_taskbarCreatedMessage != 0 && msg == _taskbarCreatedMessage)
+        {
+            self.RecoverTrayIcon();
+            return IntPtr.Zero;
+        }
 
         switch (msg)
         {

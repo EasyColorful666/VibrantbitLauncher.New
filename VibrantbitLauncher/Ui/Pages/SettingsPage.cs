@@ -188,12 +188,12 @@ public sealed class SettingsPage : ShellPage
 
         var window = new SectionDef { Caption = "窗口与更新" };
 
-        window.Rows.Add(new RowDef("关闭窗口时最小化到托盘", "游戏跑着的时候点右上角的叉不会把启动器关掉",
+        window.Rows.Add(new RowDef("关闭窗口时最小化到托盘", "点右上角的叉不会关掉启动器；图标在任务栏右下角，Windows 11 可能把它收在 ^ 里",
             () => Toggle(settings.MinimizeToTray, v =>
             {
                 settings.MinimizeToTray = v;
                 AppServices.Shell?.ApplyTrayEnabled(v);
-            }), "托盘 最小化 关闭"));
+            }), "托盘 最小化 关闭 后台"));
 
         window.Rows.Add(new RowDef("自动登录上次的账户", "启动时直接用上次选中的身份",
             () => Toggle(settings.AutoLoginLastAccount, v => settings.AutoLoginLastAccount = v), "账户 登录"));

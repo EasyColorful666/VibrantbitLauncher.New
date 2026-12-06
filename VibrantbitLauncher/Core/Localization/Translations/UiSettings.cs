@@ -92,6 +92,8 @@ internal static class UiSettings
         d["启动器自身的行为，以及版本更新的检查方式。"] =
             "How the launcher itself behaves, and how it looks for updates.";
         d["关闭窗口时最小化到托盘"] = "Minimize to tray when the window closes";
+        d["点右上角的叉不会关掉启动器；图标在任务栏右下角，Windows 11 可能把它收在 ^ 里"] =
+            "Closing the window keeps the launcher running; the icon lives at the bottom-right of the taskbar, and Windows 11 may tuck it into the ^ overflow";
         d["参与测试版"] = "Opt into beta builds";
         d["立即检查更新"] = "Check for updates now";
         d["检查更新"] = "Check for updates";

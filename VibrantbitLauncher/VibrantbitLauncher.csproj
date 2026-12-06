@@ -11,7 +11,7 @@
     <AssemblyName>VibrantbitLauncher</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
-    <Version>1.0.17.3</Version>
+    <Version>1.0.17.4</Version>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <Copyright>Copyright (C) 2026 EasyColorful666</Copyright>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>

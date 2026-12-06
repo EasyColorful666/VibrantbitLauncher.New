@@ -864,6 +864,9 @@ public sealed class Shell
     private byte[]? _trayIconBytes;
     private bool _trayReady;
 
+    /// <summary>「它去哪了」的提示每次启动只弹一次，别把用户烦到关通知。</summary>
+    private bool _trayHintShown;
+
     /// <summary>
     /// 挂系统托盘：图标就是程序自带的 icon.ico，菜单和以前的版本保持一致 ——
     /// 状态行、显示主界面、断开联机、最小化开关、退出。
@@ -913,9 +916,14 @@ public sealed class Shell
         UpdateCloseIntercept();
         RefreshTrayMenu();
 
-        Serilog.Log.Information("系统托盘已挂上：图标{Attached}，最小化开关{State}",
-            App.TrayAttached ? "已出现" : "未出现",
-            SettingsService.Current.MinimizeToTray ? "开" : "关");
+        // 图标第一次挂上时系统才建通知区域的登记项，那次多半还找不到自己；
+        // 从第二次启动起就能把它提到任务栏上，不用用户自己去 ^ 里拖。
+        PromoteTrayIcon();
+
+        Serilog.Log.Information("系统托盘已挂上：图标{Attached}，最小化开关{State}{Hint}",
+            App.TrayAttached ? "已挂上" : "未挂上",
+            SettingsService.Current.MinimizeToTray ? "开" : "关",
+            App.TrayAttached ? "（Windows 11 默认收在任务栏右下角的 ^ 里）" : string.Empty);
     }
 
     /// <summary>
@@ -947,9 +955,93 @@ public sealed class Shell
             ? () =>
             {
                 App.HideToTray();
+                ShowTrayHintOnce();
                 return true;
             }
             : null;
+    }
+
+    /// <summary>
+    /// 第一次收进托盘时提醒一句"它去哪了"。
+    ///
+    /// <para>
+    /// Windows 11 会把新应用的图标默认塞进任务栏右下角的 <c>^</c> 溢出区：图标明明挂上了，
+    /// 用户看到的却是"窗口没了、程序也不见了"。这条气泡就是在补这个认知差。
+    /// </para>
+    /// </summary>
+    private void ShowTrayHintOnce()
+    {
+        if (_trayHintShown || !App.TrayAttached)
+            return;
+
+        _trayHintShown = true;
+
+        PromoteTrayIcon();
+
+        App.ShowTrayBalloon(
+            Localize.T("启动器还在后台运行"),
+            Localize.T("图标在任务栏右下角。Windows 11 可能把它收在 ^ 里，右键图标可以退出。"));
+    }
+
+    /// <summary>
+    /// 把本程序的托盘图标从任务栏右下角的 <c>^</c> 溢出区提到任务栏上。
+    ///
+    /// <para>
+    /// Windows 11 对**第一次出现的**托盘图标一律先塞进溢出区，用户看到的就是
+    /// "程序还在跑、托盘里却没有它"。这个"显示在任务栏"的开关存在
+    /// <c>HKCU\Control Panel\NotifyIconSettings\&lt;项&gt;\IsPromoted</c> 里 ——
+    /// 也就是「设置 → 个性化 → 任务栏 → 其他系统托盘图标」那个页面写的位置。
+    /// </para>
+    ///
+    /// <para>
+    /// 系统要等图标第一次挂上才建这个项，所以第一次运行往往还找不到自己；
+    /// 之后每次挂托盘都补一遍。只动 HKCU、只动认得出是本程序的项，
+    /// 读不到 / 写不进都当没事发生 —— 托盘本身照常工作。
+    /// </para>
+    /// </summary>
+    private static void PromoteTrayIcon()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe))
+            return;
+
+        try
+        {
+            using var root = Microsoft.Win32.Registry.CurrentUser
+                .OpenSubKey(@"Control Panel\NotifyIconSettings", writable: true);
+
+            if (root is null)
+                return;
+
+            var promoted = 0;
+
+            foreach (var name in root.GetSubKeyNames())
+            {
+                using var entry = root.OpenSubKey(name, writable: true);
+                if (entry?.GetValue("ExecutablePath") is not string path)
+                    continue;
+
+                // 同一台机器上往往有好几份启动器（调试版 / 发布版），只认当前这个 exe
+                if (!string.Equals(path, exe, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (entry.GetValue("IsPromoted") is int value && value == 1)
+                    continue;
+
+                entry.SetValue("IsPromoted", 1, Microsoft.Win32.RegistryValueKind.DWord);
+                promoted++;
+            }
+
+            if (promoted > 0)
+                Serilog.Log.Information("托盘图标已设为显示在任务栏上（下次出现在通知区域时不再收进 ^ 里）");
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "写托盘显示设置失败，托盘本身不受影响");
+        }
     }
 
     private void OnMultiplayerStateChanged()

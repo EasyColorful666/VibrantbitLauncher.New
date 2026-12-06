@@ -252,6 +252,10 @@ public sealed class Application
     /// <summary>托盘图标是否真的挂上了（后端不支持托盘时永远是 false）。</summary>
     public bool TrayAttached => _window.TrayAttached;
 
+    /// <summary>从托盘图标弹一条提示。挂不上图标时什么都不做。</summary>
+    public void ShowTrayBalloon(string title, string message)
+        => _window.ShowTrayBalloon(title, message);
+
     public void HideToTray() => _window.HideToTray();
 
     public void ShowFromTray() => _window.ShowFromTray();
@@ -297,6 +301,10 @@ public sealed class Application
 
         _window.Show();
         _window.Invalidate();
+
+        // 主窗口出场动效：动的是窗口在屏幕上的位置和整窗透明度，界面树不需要配合。
+        // 性能模式 /「减少动效」档在后端里就被挡掉了，这里不用判断。
+        _window.PlayIntro();
 
         Shown?.Invoke();
 
@@ -482,6 +490,9 @@ public sealed class Application
         Root.Measure(ClientSize);
         Root.InvalidateArrange();
         Root.Arrange(new Rect(0, 0, ClientSize.Width, ClientSize.Height));
+
+        // 弹层的进场动画要靠帧循环推进：不主动要一帧，它会停在"几乎全透明"的第一帧
+        Root.RequestFrame();
         _window.Invalidate();
     }
 
@@ -623,8 +634,12 @@ public sealed class Application
 
         UpdateTooltip(dt);
 
+        // 窗口出场动效是后端自己在动（挪窗口位置 + 改整窗透明度），
+        // 但它要靠这条帧循环推进 —— 不在这里 tick，飞入会停在半路。
+        var intro = _window.TickIntro(dt);
+
         var requested = Root.ConsumeFrameRequest();
-        if (!requested && !_animating)
+        if (!requested && !_animating && !intro)
             return false;
 
         var started = Stopwatch.GetTimestamp();
@@ -638,7 +653,7 @@ public sealed class Application
         _window.Invalidate();
         LastFrameMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
 
-        return _animating || Root.ConsumeFrameRequest();
+        return _animating || intro || Root.ConsumeFrameRequest();
     }
 
     // ===== 悬停提示 =====
@@ -683,7 +698,10 @@ public sealed class Application
             HitTestMode = HitTestMode.None,
             LightDismiss = false,
             CornerRadius = 6,
-            ShowShadow = true
+            ShowShadow = true,
+
+            // 提示是跟着指针走的，再给它加位移会显得一直在抖，只淡入
+            Intro = PopupIntro.Fade
         };
 
         ShowPopup(popup);

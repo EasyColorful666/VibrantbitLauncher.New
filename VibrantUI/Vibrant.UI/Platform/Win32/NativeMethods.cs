@@ -304,6 +304,47 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
+    // ===== 分层窗口（主窗口出场淡入）=====
+
+    public const int GWL_EXSTYLE = -20;
+    public const uint WS_EX_LAYERED = 0x00080000;
+    public const uint LWA_ALPHA = 0x00000002;
+
+    // 32/64 位导出名不同：64 位只有 ...LongPtrW，32 位只有 ...LongW
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr value);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+    private static extern IntPtr GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+    private static extern IntPtr SetWindowLong32(IntPtr hWnd, int nIndex, IntPtr value);
+
+    public static IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex)
+        => IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, nIndex) : GetWindowLong32(hWnd, nIndex);
+
+    public static void SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr value)
+    {
+        if (IntPtr.Size == 8)
+            SetWindowLongPtr64(hWnd, nIndex, value);
+        else
+            SetWindowLong32(hWnd, nIndex, value);
+    }
+
+    /// <summary>整窗统一透明度。<paramref name="alpha"/> 0=全透明，255=不透明。</summary>
+    [DllImport("user32.dll")]
+    public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte alpha, uint flags);
+
+    /// <summary>拿到窗口当前的屏幕矩形（物理像素）。</summary>
+    public static bool TryGetWindowRect(IntPtr hWnd, out RECT rect)
+    {
+        rect = default;
+        return hWnd != IntPtr.Zero && GetWindowRect(hWnd, out rect);
+    }
+
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int nIndex);
 
@@ -489,6 +530,13 @@ internal static class NativeMethods
     public const uint NIF_MESSAGE = 0x00000001;
     public const uint NIF_ICON = 0x00000002;
     public const uint NIF_TIP = 0x00000004;
+    public const uint NIF_INFO = 0x00000010;
+
+    /// <summary>气泡图标：普通信息。</summary>
+    public const uint NIIF_INFO = 0x00000001;
+
+    /// <summary>气泡最长显示时间（毫秒），系统会自己夹到上限。</summary>
+    public const uint TrayBalloonTimeout = 10000;
 
     public const uint IMAGE_ICON = 1;
     public const uint LR_LOADFROMFILE = 0x00000010;
@@ -505,7 +553,15 @@ internal static class NativeMethods
 
     public const int IDI_APPLICATION = 32512;
 
-    /// <summary>NOTIFYICONDATAW（Vista 以后的结构，cbSize 用 64 位下的实际大小）。</summary>
+    /// <summary>
+    /// NOTIFYICONDATAW（Vista 以后的完整结构）。
+    ///
+    /// <para>
+    /// 必须写全，不能只写到 <c>szTip</c> 就截断：气泡提示（<see cref="NIF_INFO"/>）要用的
+    /// <c>szInfo</c>/<c>szInfoTitle</c> 都在后半段，结构短了那些字段根本传不进去，
+    /// 系统只会默默不弹。cbSize 用完整大小，Vista 以后都认。
+    /// </para>
+    /// </summary>
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct NOTIFYICONDATA
     {
@@ -518,6 +574,24 @@ internal static class NativeMethods
 
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
         public string szTip;
+
+        public uint dwState;
+        public uint dwStateMask;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string szInfo;
+
+        /// <summary>超时时间（毫秒），与 <c>uVersion</c> 共用同一块内存（联合体）。</summary>
+        public uint uTimeout;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+        public string szInfoTitle;
+
+        public uint dwInfoFlags;
+
+        public Guid guidItem;
+
+        public IntPtr hBalloonIcon;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -535,6 +609,14 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern bool DestroyIcon(IntPtr hIcon);
+
+    /// <summary>
+    /// 通知区域被重启（ explorer.exe 崩溃 / 重启）后系统广播的消息。
+    /// 图标是挂在 explorer 的进程里的，它一重启，所有图标就没了，只能靠这条消息重新 ADD 一次。
+    /// 消息号是运行时分配的，必须先 <see cref="RegisterWindowMessageW"/> 问一次。
+    /// </summary>
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint RegisterWindowMessageW(string lpString);
 
     [DllImport("user32.dll")]
     public static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr lpIconName);
