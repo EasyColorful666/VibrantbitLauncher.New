@@ -20,7 +20,25 @@ public class ModFileEntry : INotifyPropertyChanged
     /// <summary>卡片标题：优先版本名，没有就用文件名。</summary>
     public string Name { get; init; } = string.Empty;
 
-    public string DownloadUrl { get; init; } = string.Empty;
+    /// <summary>
+    /// 下载地址。
+    ///
+    /// <para>
+    /// 可写而不是 <c>init</c>：CurseForge 的文件如果作者关掉了第三方分发，
+    /// 列表接口给的 <c>downloadUrl</c> 就是 null，要等用户真的点下载时
+    /// 再去 <c>/download-url</c> 问一次（那个接口也不一定给）。
+    /// </para>
+    /// </summary>
+    public string DownloadUrl { get; set; } = string.Empty;
+
+    /// <summary>来源标记：<c>curseforge</c> 表示这条来自 CurseForge，两条下载路径不一样。</summary>
+    public string Source { get; init; } = string.Empty;
+
+    /// <summary>CurseForge 的项目 id（项目 id 与文件 id 成对使用，用来现取下载地址）。</summary>
+    public int CurseForgeProjectId { get; init; }
+
+    /// <summary>CurseForge 的文件 id。</summary>
+    public int CurseForgeFileId { get; init; }
 
     /// <summary>文件名（不含路径）。既用于落盘，也在 Modrinth 没给 game_versions 时兜底筛版本。</summary>
     public string FileName { get; init; } = string.Empty;

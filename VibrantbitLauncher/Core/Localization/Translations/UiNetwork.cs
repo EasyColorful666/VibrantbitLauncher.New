@@ -101,5 +101,21 @@ internal static class UiNetwork
         d["多连接收益明显：这个源在单连接上限速，可以适当调高单文件分块数"] =
             "Extra connections clearly help: this source throttles each connection, so raising chunks per file is worthwhile";
         d["速度正常"] = "Speed looks fine";
+
+        // ===== 社区资源（CurseForge 密钥）=====
+        // 「社区资源」这个词条在 UiShell 里已经有了，这里不重复定义
+        d["填好密钥后，下载中心里把「来源」切到 CurseForge 就能搜到那边的模组与整合包。"] =
+            "Once a key is set, switch Source to CurseForge in the download centre to search mods and modpacks hosted there.";
+        d["CurseForge API 密钥"] = "CurseForge API key";
+        d["免费申请，只存在本机；导出配置备份时不会带上它"] =
+            "Free to request, stored only on this machine, and never written into a settings backup";
+        d["去申请"] = "Get one";
+        d["测试"] = "Test";
+        d["正在验证…"] = "Verifying…";
+        d["密钥可用"] = "Key works";
+        d["还没填密钥"] = "No key yet";
+        d["密钥已保存"] = "Key saved";
+        d["密钥已清空"] = "Key cleared";
+        d["密钥不可用"] = "Key rejected";
     }
 }

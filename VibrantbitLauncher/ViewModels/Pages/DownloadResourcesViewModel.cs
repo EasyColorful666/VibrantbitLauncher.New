@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using VibrantbitLauncher.Helpers;
 using VibrantbitLauncher.Services;
 
 namespace VibrantbitLauncher.ViewModels.Pages
@@ -29,6 +30,12 @@ namespace VibrantbitLauncher.ViewModels.Pages
 
         private string _projectType = ModrinthSearchService.TypeMod;
         private readonly ObservableCollection<ModrinthMod> modrinthMods = new();
+
+        /// <summary>当前分类在 CurseForge 的分区编号（模组 6 / 整合包 4471 …）。</summary>
+        private int _cfClassId = CurseForgeApi.ClassMods;
+
+        /// <summary>「标签」下拉是从哪一类拉来的 CurseForge 分类；换分类要重拉。</summary>
+        private int _cfTagsClassId = -1;
 
         // 筛选
         private string _selectedSource = SourceModrinth;
@@ -81,7 +88,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
         // ── 下拉候选项（文案对齐参考界面） ──
 
         public const string SourceModrinth = "Modrinth";
-        public const string SourceCurseForge = "CurseForge";
+        public const string SourceCurseForge = CurseForgeApi.SourceTag;
         private const string DefaultSort = "默认";
 
         public ObservableCollection<string> Sources { get; } = new() { SourceModrinth, SourceCurseForge };
@@ -140,7 +147,15 @@ namespace VibrantbitLauncher.ViewModels.Pages
         public string SelectedSource
         {
             get => _selectedSource;
-            set => SetProperty(ref _selectedSource, value);
+            set
+            {
+                if (!SetProperty(ref _selectedSource, value) || !_isInitialized)
+                    return;
+
+                // 换来源等于换一整套接口与标签体系，必须重拉列表 ——
+                // 否则界面写着「来源：CurseForge」，列的还是 Modrinth 的结果。
+                _ = ReloadForSourceAsync();
+            }
         }
 
         public string SelectedTag
@@ -250,6 +265,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
             if (!_isInitialized)
             {
                 _projectType = projectType;
+                _cfClassId = CurseForgeApi.ClassIdOf(projectType);
                 _projectTypeChangedDuringInit = true;
                 return;
             }
@@ -258,17 +274,75 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 return;
 
             _projectType = projectType;
+            _cfClassId = CurseForgeApi.ClassIdOf(projectType);
+
+            // 分类变了，CurseForge 的标签表也换了，下次用之前得重拉
+            _cfTagsClassId = -1;
+
             _lastSearchText = string.Empty;
             _searchText = string.Empty;
             OnPropertyChanged(nameof(SearchText));
 
-            RebuildTags();
             modrinthMods.Clear();
             _nextOffset = 0;
             OnPropertyChanged(nameof(CountText));
             OnPropertyChanged(nameof(CanLoadMore));
 
-            _ = ApplyFilterAsync();
+            _ = ReloadForSourceAsync();
+        }
+
+        /// <summary>按当前来源重建「标签」候选，然后拉第一页。</summary>
+        private async Task ReloadForSourceAsync()
+        {
+            if (SelectedSource == SourceCurseForge)
+                await EnsureCurseForgeTagsAsync();
+            else
+                RebuildTags();
+
+            await ApplyFilterAsync();
+        }
+
+        /// <summary>
+        /// 拉 CurseForge 的分类来当「标签」用。
+        ///
+        /// <para>
+        /// CurseForge 的分类是站上人工维护的名字（Adventure / Technology / World Gen），
+        /// 与 Modrinth 的 slug 完全不是一套，直接沿用会出现「选了必然 0 结果」的选项。
+        /// 所以换来源、换分类时都重建候选，并顺手把 id 缓存（接口要的是数字）。
+        /// </para>
+        /// </summary>
+        private async Task EnsureCurseForgeTagsAsync()
+        {
+            var classId = _cfClassId;
+
+            if (_cfTagsClassId == classId && Tags.Count > 1)
+                return;
+
+            try
+            {
+                var categories = await CurseForgeApi.GetCategoriesAsync(classId);
+
+                Tags.Clear();
+                Tags.Add("全部");
+
+                foreach (var category in categories)
+                {
+                    if (!string.IsNullOrWhiteSpace(category.Name))
+                        Tags.Add(category.Name);
+                }
+
+                _cfTagsClassId = classId;
+            }
+            catch (Exception ex)
+            {
+                // 分类拉不到不影响搜索：标签只留「全部」，列表照样能出
+                Serilog.Log.Warning(ex, "CurseForge 分类加载失败：class={Class}", classId);
+                Tags.Clear();
+                Tags.Add("全部");
+            }
+
+            _selectedTag = "全部";
+            OnPropertyChanged(nameof(SelectedTag));
         }
 
         /// <summary>
@@ -336,13 +410,13 @@ namespace VibrantbitLauncher.ViewModels.Pages
             await LoadMinecraftVersionsAsync();
 
             _isInitialized = true;
-            RebuildTags();
 
             // 初始化期间若被 SetProjectType 改过类型，这里不要覆盖
             if (_projectTypeChangedDuringInit)
                 _projectTypeChangedDuringInit = false;
 
-            await ApplyFilterAsync();
+            // 标签候选与第一页都由 ReloadForSourceAsync 负责（Modrinth / CurseForge 各一套）
+            await ReloadForSourceAsync();
         }
 
         /// <summary>
@@ -429,13 +503,30 @@ namespace VibrantbitLauncher.ViewModels.Pages
             // 在开头打戳：这次加载「刚发生过」，紧随其后的自动刷新请求应当被跳过。
             _lastDataLoadUtc = DateTime.UtcNow;
 
-            // 只有 CurseForge 作为"来源"时 Modrinth 接口无能为力，直接给出空列表 + 提示
-            if (SelectedSource == SourceCurseForge)
+            // CurseForge 必须有密钥。没配时不能只说「没有匹配的资源」——
+            // 用户会以为筛选条件太窄，反复改筛选，永远试不出来。
+            if (SelectedSource == SourceCurseForge && !CurseForgeApi.IsConfigured)
             {
-                HasError = false;
                 modrinthMods.Clear();
                 TotalHits = 0;
                 _nextOffset = 0;
+                HasError = true;
+                ErrorText = "还没有填 CurseForge API 密钥。到「设置 → 网络 → CurseForge API 密钥」填一个即可"
+                            + "（console.curseforge.com 免费申请），这里就能搜到那边的资源。";
+                OnPropertyChanged(nameof(CountText));
+                OnPropertyChanged(nameof(CanLoadMore));
+                return;
+            }
+
+            // 数据包：CurseForge 没有这个分区（只有 Mods / Resource Packs / Worlds / Modpacks / Shaders），
+            // 硬塞进 Worlds 会搜出一堆存档。这里直接说清楚，别让用户以为是搜索没命中。
+            if (SelectedSource == SourceCurseForge && _projectType == ModrinthSearchService.TypeDatapack)
+            {
+                modrinthMods.Clear();
+                TotalHits = 0;
+                _nextOffset = 0;
+                HasError = true;
+                ErrorText = "CurseForge 没有单独的数据包分区，这个分类请把「来源」切回 Modrinth。";
                 OnPropertyChanged(nameof(CountText));
                 OnPropertyChanged(nameof(CanLoadMore));
                 return;
@@ -454,9 +545,9 @@ namespace VibrantbitLauncher.ViewModels.Pages
                     return;
 
                 // 先接管总数，再清空并填入第一页
-                TotalHits = result.TotalHits;
+                TotalHits = result.Total;
                 modrinthMods.Clear();
-                AppendHits(result.Hits);
+                AppendItems(result.Items);
                 _nextOffset = modrinthMods.Count;
                 HasError = false;
             }
@@ -498,21 +589,21 @@ namespace VibrantbitLauncher.ViewModels.Pages
         /// <summary>把加载异常翻成一句能直接显示、且带下一步动作的话。</summary>
         private static string DescribeLoadError(Exception ex)
         {
-            // ModrinthException 的文案里已经写好了原因与做法
-            if (ex is ModrinthException)
+            // 这两种异常自带的文案里已经写好了原因与做法（去哪儿填密钥 / 该开代理）
+            if (ex is ModrinthException or CurseForgeException)
                 return ex.Message;
 
             if (ex is AggregateException agg && agg.InnerException is not null)
                 return DescribeLoadError(agg.InnerException);
 
             if (ex is OperationCanceledException or TimeoutException)
-                return "连接 Modrinth 超时。Modrinth 服务器在境外，国内网络通常需要开启代理后重试。";
+                return "连接服务器超时。Modrinth 与 CurseForge 的服务器都在境外，国内网络通常需要开启代理后重试。";
 
             if (ex is System.Net.Http.HttpRequestException)
-                return "无法连接 Modrinth。请检查网络或开启代理后重试。";
+                return "无法连接服务器。请检查网络或开启代理后重试。";
 
             if (ex is JsonException)
-                return "Modrinth 返回的数据不完整（响应被中途截断），通常是网络不稳，请重试。";
+                return "服务器返回的数据不完整（响应被中途截断），通常是网络不稳，请重试。";
 
             return $"加载资源失败：{ex.Message}";
         }
@@ -541,11 +632,11 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 if (cts.IsCancellationRequested || offsetAtRequest != _nextOffset)
                     return;
 
-                AppendHits(result.Hits);
+                AppendItems(result.Items);
                 _nextOffset = modrinthMods.Count;
 
                 // 某些筛选下 total_hits 未必精确，以最后一页实际返回条数为准
-                if (result.Hits.Count < PageSize)
+                if (result.Items.Count < PageSize)
                     TotalHits = modrinthMods.Count;
             }
             catch (OperationCanceledException)
@@ -565,9 +656,29 @@ namespace VibrantbitLauncher.ViewModels.Pages
             }
         }
 
-        /// <summary>拉取指定偏移的一页。</summary>
-        private Task<ModrinthSearchService.SearchResult> SearchPageAsync(int offset, CancellationToken token)
-            => ModrinthSearchService.SearchAsync(
+        /// <summary>一页结果：两个来源最后都变成同一张卡片，上层只认这个类型。</summary>
+        private sealed record ResultPage(List<ModrinthMod> Items, long Total);
+
+        /// <summary>拉取指定偏移的一页（按当前来源分派）。</summary>
+        private async Task<ResultPage> SearchPageAsync(int offset, CancellationToken token)
+        {
+            if (SelectedSource == SourceCurseForge)
+            {
+                var page = await CurseForgeApi.SearchAsync(
+                    _cfClassId,
+                    string.IsNullOrWhiteSpace(_lastSearchText) ? null : _lastSearchText,
+                    SelectedVersion == "任意" ? null : SelectedVersion,
+                    SelectedLoader == "不限" ? null : ModLoaderHelper.ParseName(SelectedLoader),
+                    CurseForgeApi.FindCategoryId(_cfClassId, SelectedTag),
+                    CurseForgeSortField,
+                    offset / PageSize,
+                    PageSize,
+                    token);
+
+                return new ResultPage(page.Mods.Select(MapCurseForge).ToList(), page.TotalCount);
+            }
+
+            var result = await ModrinthSearchService.SearchAsync(
                 _projectType,
                 string.IsNullOrWhiteSpace(_lastSearchText) ? null : _lastSearchText,
                 SelectedVersion == "任意" ? null : SelectedVersion,
@@ -578,33 +689,59 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 offset,
                 cancellationToken: token);
 
-        /// <summary>把一页搜索结果追加到列表末尾。</summary>
-        private void AppendHits(IEnumerable<ModrinthSearchService.Hit> hits)
+            return new ResultPage(result.Hits.Select(MapModrinth).ToList(), result.TotalHits);
+        }
+
+        /// <summary>CurseForge 的排序方式 → 接口的 sortField；0 表示交给接口自己决定。</summary>
+        private int CurseForgeSortField => SelectedSort switch
         {
-            var added = new List<ModrinthMod>();
+            "下载量" => 6,      // TotalDownloads
+            "关注数" => 2,      // Popularity
+            "最近更新" => 3,    // LastUpdated
+            "最新发布" => 3,    // CurseForge 没有「发布时间」排序，最近更新最接近
+            _ => 0              // 有搜索词用 1（Featured）、没有用 2，官方站就是这么干的
+        };
 
-            foreach (var hit in hits)
-            {
-                var item = new ModrinthMod
-                {
-                    Name = hit.Title,
-                    Author = hit.Author,
-                    Description = hit.Description,
-                    ImagePath = hit.IconUrl ?? string.Empty,
-                    ProjectId = hit.ProjectId,
-                    Downloads = FormatCount(hit.Downloads),
-                    UpdatedText = FormatRelativeTime(hit.DateModified),
-                    Tags = string.Join(" · ", BuildTags(hit)),
-                    Source = SourceModrinth
-                };
+        private static ModrinthMod MapModrinth(ModrinthSearchService.Hit hit) => new()
+        {
+            Name = hit.Title,
+            Author = hit.Author,
+            Description = hit.Description,
+            ImagePath = hit.IconUrl ?? string.Empty,
+            ProjectId = hit.ProjectId,
+            Downloads = FormatCount(hit.Downloads),
+            UpdatedText = FormatRelativeTime(hit.DateModified),
+            Tags = string.Join(" · ", BuildTags(hit)),
+            Source = SourceModrinth
+        };
 
+        private static ModrinthMod MapCurseForge(CfMod mod) => new()
+        {
+            Name = mod.Name,
+            Author = mod.AuthorName,
+            Description = string.IsNullOrWhiteSpace(mod.Summary) ? "（作者没有写简介）" : mod.Summary.Trim(),
+            ImagePath = mod.LogoUrl ?? string.Empty,
+            ProjectId = mod.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Downloads = FormatCount(mod.DownloadCount),
+            UpdatedText = FormatRelativeTime(mod.DateModified),
+            Tags = string.Join(" · ", mod.Categories
+                .Select(c => c.Name)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Take(3)),
+            Source = SourceCurseForge
+        };
+
+        /// <summary>把一页结果追加到列表末尾。</summary>
+        private void AppendItems(IReadOnlyList<ModrinthMod> items)
+        {
+            if (items.Count == 0)
+                return;
+
+            foreach (var item in items)
                 modrinthMods.Add(item);
-                added.Add(item);
-            }
 
             // 后台逐条翻译英文简介：不 await，列表立刻可见，译文回来后自动替换。
-            if (added.Count > 0)
-                _ = TranslateDescriptionsAsync(added);
+            _ = TranslateDescriptionsAsync(items);
         }
 
         /// <summary>

@@ -68,6 +68,10 @@ public static class SettingsBackupService
         nameof(AppSettings.EasyTierNetworkKey),
         nameof(AppSettings.LanModInstanceId),
 
+        // —— 第三方 API 密钥 ——
+        // CurseForge 的密钥是用户自己申请、绑定到自己账号的，别人的备份里绝不该带上它
+        nameof(AppSettings.CurseForgeApiKey),
+
         // —— 本机路径 / 本机文件 ——
         nameof(AppSettings.MinecraftFolder),
         nameof(AppSettings.JavaPath),

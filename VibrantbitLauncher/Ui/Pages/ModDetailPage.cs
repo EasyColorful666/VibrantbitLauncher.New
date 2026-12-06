@@ -23,6 +23,13 @@ public sealed class ModDetailPage : ShellPage
 
     private string _projectId = string.Empty;
     private string _projectType = ModrinthSearchService.TypeMod;
+    private string _source = string.Empty;
+
+    /// <summary>来源标记（与 <c>ModrinthMod.Source</c> 同值）。空串 = Modrinth。</summary>
+    private const string CurseForgeSource = CurseForgeApi.SourceTag;
+
+    /// <summary>当前这一页是不是 CurseForge 的条目 —— 两条链路的接口、字段、地址规则都不同。</summary>
+    private bool IsCurseForge => string.Equals(_source, CurseForgeSource, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 当前类型在实例内的子目录（mods / resourcepacks / shaderpacks）。
@@ -76,14 +83,15 @@ public sealed class ModDetailPage : ShellPage
 
     // ==================== 入口 ====================
 
-    /// <summary>由下载中心的资源列表调用：指定要展开的项目与它的类型。</summary>
-    public async Task LoadForProject(string projectId, string? projectType = null)
+    /// <summary>由下载中心的资源列表调用：指定要展开的项目、它的类型与来源。</summary>
+    public async Task LoadForProject(string projectId, string? projectType = null, string? source = null)
     {
         if (string.IsNullOrWhiteSpace(projectId))
             return;
 
         _projectId = projectId;
         _projectType = string.IsNullOrWhiteSpace(projectType) ? ModrinthSearchService.TypeMod : projectType;
+        _source = source ?? string.Empty;
         _instanceSubfolder = InstanceSubfolder(_projectType);
 
         ApplyProjectTypeChrome();
@@ -270,47 +278,15 @@ public sealed class ModDetailPage : ShellPage
 
         try
         {
-            var versions = await ModrinthApi.GetProjectVersionsAsync(projectId);
+            // 两个来源的文件模型不一样（Modrinth 一次给齐 url/哈希，CurseForge 可能不给地址），
+            // 但落到 _all 里都是同一种 ModFileEntry —— 下游的筛选、下载、装实例完全不用分叉。
+            var problem = IsCurseForge
+                ? await FillCurseForgeEntriesAsync(projectId)
+                : await FillModrinthEntriesAsync(projectId);
 
-            if (versions.Count == 0)
+            if (problem is not null)
             {
-                _loading.Text = "这个项目还没有发布任何文件";
-                return;
-            }
-
-            foreach (var version in versions)
-            {
-                var file = version.PrimaryFile;
-                if (file is null || string.IsNullOrWhiteSpace(file.Url))
-                    continue;
-
-                var entry = new ModFileEntry
-                {
-                    Name = string.IsNullOrWhiteSpace(version.Name) ? file.FileName : version.Name,
-                    DownloadUrl = file.Url,
-                    FileName = file.FileName,
-                    Size = file.Size,
-                    Sha1 = string.IsNullOrWhiteSpace(file.Sha1) ? null : file.Sha1,
-                    RequiredLoaders = version.Loaders,
-                    GameVersions = version.GameVersions,
-
-                    // 加载器标注：只有模组需要（整合包也要，因为装它要选对加载器）
-                    LoaderHint = RequiresLoaderMatch
-                        ? ModLoaderHelper.DescribeRequired(version.Loaders)
-                        : string.Empty,
-                    ShowLoaderHint = RequiresLoaderMatch,
-
-                    // 整合包走「安装整合包」而不是「添加到实例」：它的语义是新建实例
-                    ShowInstallModpackButton = _projectType == ModrinthSearchService.TypeModpack,
-                };
-
-                ApplyVersionHint(entry);
-                _all.Add(entry);
-            }
-
-            if (_all.Count == 0)
-            {
-                _loading.Text = "这个项目没有可下载的文件";
+                _loading.Text = problem;
                 return;
             }
 
@@ -327,6 +303,109 @@ public sealed class ModDetailPage : ShellPage
             _loading.Text = FriendlyError.Describe(ex);
             Serilog.Log.Warning(ex, "加载资源文件列表失败：{ProjectId}", projectId);
         }
+    }
+
+    /// <summary>Modrinth：一个 version 一份主文件。</summary>
+    private async Task<string?> FillModrinthEntriesAsync(string projectId)
+    {
+        var versions = await ModrinthApi.GetProjectVersionsAsync(projectId);
+
+        if (versions.Count == 0)
+            return "这个项目还没有发布任何文件";
+
+        foreach (var version in versions)
+        {
+            var file = version.PrimaryFile;
+            if (file is null || string.IsNullOrWhiteSpace(file.Url))
+                continue;
+
+            var entry = new ModFileEntry
+            {
+                Name = string.IsNullOrWhiteSpace(version.Name) ? file.FileName : version.Name,
+                DownloadUrl = file.Url,
+                FileName = file.FileName,
+                Size = file.Size,
+                Sha1 = string.IsNullOrWhiteSpace(file.Sha1) ? null : file.Sha1,
+                RequiredLoaders = version.Loaders,
+                GameVersions = version.GameVersions,
+
+                // 加载器标注：只有模组需要（整合包也要，因为装它要选对加载器）
+                LoaderHint = RequiresLoaderMatch
+                    ? ModLoaderHelper.DescribeRequired(version.Loaders)
+                    : string.Empty,
+                ShowLoaderHint = RequiresLoaderMatch,
+
+                // 整合包走「安装整合包」而不是「添加到实例」：它的语义是新建实例
+                ShowInstallModpackButton = _projectType == ModrinthSearchService.TypeModpack,
+            };
+
+            ApplyVersionHint(entry);
+            _all.Add(entry);
+        }
+
+        return _all.Count == 0 ? "这个项目没有可下载的文件" : null;
+    }
+
+    /// <summary>
+    /// CurseForge：一个 file 一份（没有「版本」这一层）。
+    ///
+    /// <para>
+    /// <c>downloadUrl</c> 可能为空 —— 作者在项目设置里关掉了第三方分发。
+    /// 这类文件仍然列出来（网页上还能下），等用户点下载时再去 <c>/download-url</c> 问一次；
+    /// 那次也不给就明确告诉他只能去网页手动下，不装作成功。
+    /// </para>
+    /// </summary>
+    private async Task<string?> FillCurseForgeEntriesAsync(string projectId)
+    {
+        if (!CurseForgeApi.IsConfigured)
+            return "还没有填 CurseForge API 密钥，到「设置 → 网络」填一个就能看到文件列表";
+
+        if (!int.TryParse(projectId, out var modId) || modId <= 0)
+            return "这个项目的编号不是 CurseForge 的格式";
+
+        // 近 150 个文件够挑：老模组的文件可能上百个，全拉一遍纯属浪费配额
+        var files = await CurseForgeApi.GetFilesAsync(modId);
+
+        if (files.Count == 0)
+            return "这个项目还没有发布任何文件";
+
+        var withoutUrl = 0;
+
+        foreach (var file in files)
+        {
+            var (versions, loaders) = CurseForgeApi.SplitGameVersions(file.GameVersions);
+
+            var releaseTag = string.IsNullOrEmpty(file.ReleaseLabel) ? string.Empty : $"（{file.ReleaseLabel}）";
+
+            var entry = new ModFileEntry
+            {
+                Name = (string.IsNullOrWhiteSpace(file.DisplayName) ? file.FileName : file.DisplayName) + releaseTag,
+                DownloadUrl = file.DownloadUrl ?? string.Empty,
+                FileName = file.FileName,
+                Size = file.FileLength,
+                Sha1 = file.Sha1,
+                RequiredLoaders = loaders,
+                GameVersions = versions,
+                Source = CurseForgeSource,
+                CurseForgeProjectId = modId,
+                CurseForgeFileId = file.Id,
+
+                LoaderHint = RequiresLoaderMatch ? ModLoaderHelper.DescribeRequired(loaders) : string.Empty,
+                ShowLoaderHint = RequiresLoaderMatch,
+                ShowInstallModpackButton = _projectType == ModrinthSearchService.TypeModpack,
+            };
+
+            if (string.IsNullOrWhiteSpace(entry.DownloadUrl))
+                withoutUrl++;
+
+            ApplyVersionHint(entry);
+            _all.Add(entry);
+        }
+
+        if (withoutUrl > 0)
+            Serilog.Log.Information("CurseForge：{Count} 个文件没有直接下载地址，点下载时现取", withoutUrl);
+
+        return null;
     }
 
     /// <summary>
@@ -477,6 +556,50 @@ public sealed class ModDetailPage : ShellPage
     private static ModFileEntry? EntryOf(Element sender)
         => sender.ResolveDataContext() as ModFileEntry;
 
+    /// <summary>
+    /// 确保手上有下载地址。
+    ///
+    /// <para>
+    /// CurseForge 的文件如果作者关掉了第三方分发，列表接口里的 <c>downloadUrl</c> 就是 null。
+    /// 这种时候再去 <c>/download-url</c> 问一次 —— 作者后来打开过开关的话这里能拿到。
+    /// 仍然拿不到就只能提示去网页，绝不假装成功。
+    /// </para>
+    /// </summary>
+    private static async Task<bool> EnsureDownloadUrlAsync(ModFileEntry entry)
+    {
+        if (!string.IsNullOrWhiteSpace(entry.DownloadUrl))
+            return true;
+
+        if (entry.CurseForgeProjectId <= 0 || entry.CurseForgeFileId <= 0)
+            return false;
+
+        try
+        {
+            var url = await CurseForgeApi.GetDownloadUrlAsync(entry.CurseForgeProjectId, entry.CurseForgeFileId);
+            if (string.IsNullOrWhiteSpace(url))
+                return false;
+
+            entry.DownloadUrl = url;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(
+                ex, "取 CurseForge 下载地址失败：{Project}/{File}",
+                entry.CurseForgeProjectId, entry.CurseForgeFileId);
+            return false;
+        }
+    }
+
+    /// <summary>没有下载地址时给一句分得清情况的提示。</summary>
+    private static void WarnNoUrl(ModFileEntry entry)
+    {
+        AppServices.Notifications?.Warning(
+            entry.CurseForgeProjectId > 0
+                ? "作者没有开放这个文件的第三方下载，只能到 CurseForge 网页上手动下载"
+                : "该文件没有有效的下载链接");
+    }
+
     private async void OnSaveAs(Element sender)
     {
         if (EntryOf(sender) is not { } entry)
@@ -513,9 +636,9 @@ public sealed class ModDetailPage : ShellPage
     /// <summary>「另存为」：走系统保存对话框，位置由用户决定。</summary>
     private async Task SaveAsAsync(ModFileEntry entry)
     {
-        if (string.IsNullOrWhiteSpace(entry.DownloadUrl))
+        if (!await EnsureDownloadUrlAsync(entry))
         {
-            AppServices.Notifications?.Warning("该文件没有有效的下载链接");
+            WarnNoUrl(entry);
             return;
         }
 
@@ -559,9 +682,9 @@ public sealed class ModDetailPage : ShellPage
     /// </summary>
     private async Task AddToInstanceAsync(ModFileEntry entry)
     {
-        if (string.IsNullOrWhiteSpace(entry.DownloadUrl))
+        if (!await EnsureDownloadUrlAsync(entry))
         {
-            AppServices.Notifications?.Warning("该文件没有有效的下载链接");
+            WarnNoUrl(entry);
             return;
         }
 
@@ -634,9 +757,9 @@ public sealed class ModDetailPage : ShellPage
     /// </summary>
     private async Task InstallModpackAsync(ModFileEntry entry)
     {
-        if (string.IsNullOrWhiteSpace(entry.DownloadUrl))
+        if (!await EnsureDownloadUrlAsync(entry))
         {
-            AppServices.Notifications?.Warning("该文件没有有效的下载链接");
+            WarnNoUrl(entry);
             return;
         }
 

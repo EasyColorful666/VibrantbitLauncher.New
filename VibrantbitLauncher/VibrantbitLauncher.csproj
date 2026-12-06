@@ -11,7 +11,7 @@
     <AssemblyName>VibrantbitLauncher</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
-    <Version>1.0.16.0</Version>
+    <Version>1.0.17.0</Version>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <Copyright>Copyright (C) 2026 EasyColorful666</Copyright>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
@@ -104,13 +104,10 @@
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
     <PackageReference Include="SkiaSharp" Version="3.119.1" />
     <!-- 原生库按 RID 三选一：都引会让发布清单里混进另外两个平台的文件。 -->
-    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.1"
-                      Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('win-'))" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.1"
-                      Condition="$(RuntimeIdentifier.StartsWith('linux-'))" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.1" Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('win-'))" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.1" Condition="$(RuntimeIdentifier.StartsWith('linux-'))" />
     <!-- macOS 的 libSkiaSharp.dylib 是 x86_64 + arm64 的通用二进制，一个包覆盖两个 RID。 -->
-    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="3.119.1"
-                      Condition="$(RuntimeIdentifier.StartsWith('osx-'))" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="3.119.1" Condition="$(RuntimeIdentifier.StartsWith('osx-'))" />
   </ItemGroup>
 
   <ItemGroup>
@@ -161,6 +158,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Remove="E:\VibrantbitLauncher\VibrantbitLauncher\obj\Debug\win-x64\payload.bin" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- 资源只在载荷里有一份，输出目录不再复制（否则单文件旁边又多一个目录）。 -->
     <None Update="Assets\**\*">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
@@ -176,8 +177,7 @@
         (2) 原生库 libSkiaSharp —— 它在 @(NativeCopyLocalItems) 里已经有一份，重复收白占 10 MB；
         (3) 附属语言资源（.resources.dll）：界面只有中英两种。
       -->
-      <PayloadEntry Include="@(ReferenceCopyLocalPaths)"
-                    Condition="'%(Extension)' == '.dll' and '%(Filename)' != 'libSkiaSharp' and '%(Filename)' != 'testhost' and !$([System.String]::Copy('%(Filename)').EndsWith('.resources')) and !$([System.String]::Copy('%(Filename)').StartsWith('xunit.')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.CodeCoverage')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.CodeCoverage'))">
+      <PayloadEntry Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll' and '%(Filename)' != 'libSkiaSharp' and '%(Filename)' != 'testhost' and !$([System.String]::Copy('%(Filename)').EndsWith('.resources')) and !$([System.String]::Copy('%(Filename)').StartsWith('xunit.')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.CodeCoverage')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.CodeCoverage'))">
         <Kind>dll</Kind>
         <EntryName>%(Filename)%(Extension)</EntryName>
       </PayloadEntry>
@@ -197,13 +197,10 @@
     只增删条目时文件的修改时间不会变，只看 @(PayloadEntry) 会把旧载荷当成"最新的"。
   -->
   <Target Name="WritePayloadList" AfterTargets="CollectPayloadInputs">
-    <WriteLinesToFile File="$(PayloadListFile)"
-                      Lines="@(PayloadEntry->'%(Kind)%09%(EntryName)%09%(FullPath)')"
-                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(PayloadListFile)" Lines="@(PayloadEntry->'%(Kind)%09%(EntryName)%09%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 
-  <Target Name="BuildPayload" BeforeTargets="CoreCompile" DependsOnTargets="WritePayloadList"
-          Inputs="$(PayloadListFile);@(PayloadEntry)" Outputs="$(PayloadFile)">
+  <Target Name="BuildPayload" BeforeTargets="CoreCompile" DependsOnTargets="WritePayloadList" Inputs="$(PayloadListFile);@(PayloadEntry)" Outputs="$(PayloadFile)">
     <MakeDir Directories="$(PayloadDir)" />
     <Exec Command="dotnet run --project &quot;$(MSBuildProjectDirectory)\tools\PayloadPacker\PayloadPacker.csproj&quot; -c Release -- --out &quot;$(PayloadFile)&quot; --list &quot;$(PayloadListFile)&quot; --quality $(PayloadQuality)" />
   </Target>

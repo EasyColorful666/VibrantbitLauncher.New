@@ -26,8 +26,12 @@ public static class FriendlyError
             return Describe(agg.InnerException, fallback);
 
         // 我们自己抛的异常，文案本来就是给人看的
-        if (ex is Services.DownloadFailedException || ex is Services.ModpackException)
+        if (ex is Services.DownloadFailedException
+            or Services.ModpackException
+            or Services.CurseForgeException)
+        {
             return ex.Message;
+        }
 
         // 超时 / 取消：TaskCanceledException 也是 OperationCanceledException 的子类
         if (ex is OperationCanceledException or TimeoutException

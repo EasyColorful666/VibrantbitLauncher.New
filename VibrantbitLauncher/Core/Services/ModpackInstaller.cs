@@ -86,6 +86,12 @@ public static class ModpackInstaller
         /// <summary>要下载的文件（相对实例根目录的路径 + 下载地址）。</summary>
         public List<ModpackFile> Files { get; init; } = new();
 
+        /// <summary>
+        /// CurseForge 清单里的 <c>files[]</c>：只有项目 id 与文件 id，下载地址要联网换。
+        /// Modrinth 的包里永远是空的。
+        /// </summary>
+        public List<CurseForgeRef> CurseForgeFiles { get; init; } = new();
+
         /// <summary>随包携带的覆盖层目录名（按顺序叠加：前面的先铺，后面的覆盖前面）。</summary>
         public List<string> OverrideFolders { get; init; } = new();
 
@@ -114,6 +120,19 @@ public static class ModpackInstaller
         /// </para>
         /// </summary>
         public string Sha1 { get; init; } = string.Empty;
+    }
+
+    /// <summary>
+    /// CurseForge 清单里的一条引用。包里只写「哪个项目的哪个文件」，
+    /// 文件名、哈希、下载地址全都要另外问一次接口。
+    /// </summary>
+    public sealed class CurseForgeRef
+    {
+        public int ProjectId { get; init; }
+        public int FileId { get; init; }
+
+        /// <summary>清单里的 <c>required</c>。false 表示可选模组，装了也没坏处。</summary>
+        public bool Required { get; init; } = true;
     }
 
     /// <summary>
@@ -447,16 +466,44 @@ public static class ModpackInstaller
             throw new ModpackException($"整合包「{name}」没有声明 Minecraft 版本，无法安装");
 
         // CurseForge 的 files[] 只给 projectID/fileID，真实下载地址要查 API。
-        // 这里不联网取地址（需要 API Key，且包可能已经被作者删除），只统计数量告知用户。
-        var fileCount = 0;
+        // 这里只把引用收集起来（不联网）：解析是同步的，而且"要不要联网"取决于用户
+        // 有没有配密钥 —— 交给安装流程里的 ResolveCurseForgeFilesAsync 决定。
+        var refs = new List<CurseForgeRef>();
         if (root.TryGetProperty("files", out var filesEl) && filesEl.ValueKind == JsonValueKind.Array)
-            fileCount = filesEl.GetArrayLength();
+        {
+            foreach (var item in filesEl.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                    continue;
 
-        if (fileCount > 0)
+                var projectId = GetInt(item, "projectID");
+                var fileId = GetInt(item, "fileID");
+
+                if (projectId <= 0 || fileId <= 0)
+                    continue;
+
+                var required = true;
+                if (item.TryGetProperty("required", out var req)
+                    && (req.ValueKind == JsonValueKind.False || req.ValueKind == JsonValueKind.True))
+                {
+                    required = req.GetBoolean();
+                }
+
+                refs.Add(new CurseForgeRef
+                {
+                    ProjectId = projectId,
+                    FileId = fileId,
+                    Required = required
+                });
+            }
+        }
+
+        if (refs.Count > 0 && !CurseForgeApi.IsConfigured)
         {
             warnings.Add(
-                $"CurseForge 整合包里的 {fileCount} 个模组需要登录 CurseForge 才能自动下载，"
-                + "本次安装会先建好实例与加载器，这些模组请手动补齐");
+                $"这个整合包里有 {refs.Count} 个模组要用 CurseForge 的接口取下载地址，"
+                + "而现在还没填 API 密钥（设置 → 网络）。本次会装好实例与加载器，模组请手动补齐；"
+                + "填好密钥后重新装一次就能自动下载");
         }
 
         // CurseForge 的覆盖层固定叫 overrides
@@ -466,7 +513,7 @@ public static class ModpackInstaller
 
         Serilog.Log.Information(
             "解析 CurseForge 整合包：{Name} ({Mc} / {Loader} {LoaderVer})，清单文件 {Count} 个",
-            name, mc, ModLoaderHelper.DisplayNameOf(loader), loaderVersion ?? "?", fileCount);
+            name, mc, ModLoaderHelper.DisplayNameOf(loader), loaderVersion ?? "?", refs.Count);
 
         return new ModpackManifest
         {
@@ -477,6 +524,7 @@ public static class ModpackInstaller
             Loader = loader,
             LoaderVersion = loaderVersion,
             Files = new List<ModpackFile>(),
+            CurseForgeFiles = refs,
             OverrideFolders = overrideFolders,
             Warnings = warnings,
         };
@@ -706,6 +754,35 @@ public static class ModpackInstaller
 
         ct.ThrowIfCancellationRequested();
 
+        // ---------- 3.5 CurseForge：把 projectID/fileID 换成真实文件条目 ----------
+        if (manifest.CurseForgeFiles.Count > 0 && CurseForgeApi.IsConfigured)
+        {
+            phase = ModpackPhase.DownloadFiles;
+            Report(55, $"解析 CurseForge 模组（0/{manifest.CurseForgeFiles.Count}）");
+
+            var (resolvedFiles, unresolved) = await ResolveCurseForgeFilesAsync(
+                manifest.CurseForgeFiles,
+                (done, total) => Report(
+                    55 + (int)((double)done / Math.Max(1, total) * 4),
+                    $"解析 CurseForge 模组（{done}/{total}）"),
+                ct);
+
+            manifest.Files.AddRange(resolvedFiles);
+
+            // 条目数变了，进度条的分母要跟着改（Report 捕获的是同一个局部变量）
+            filesTotal = manifest.Files.Count;
+
+            if (unresolved.Count > 0)
+            {
+                foreach (var item in unresolved.Take(10))
+                    skipped.Add(item);
+
+                warnings.Add(
+                    $"有 {unresolved.Count} 个 CurseForge 模组取不到下载地址"
+                    + "（作者关闭了第三方分发，或文件已下架），这些需要到 CurseForge 网页手动补");
+            }
+        }
+
         // ---------- 4. 下载清单里的文件 ----------
         var downloaded = 0;
         var failures = new ConcurrentBag<string>();
@@ -873,6 +950,93 @@ public static class ModpackInstaller
             Skipped = skipped,
             Warnings = warnings,
         };
+    }
+
+    // ==================== CurseForge 文件解析 ====================
+
+    /// <summary>
+    /// CurseForge 清单 → 可下载条目。
+    ///
+    /// <para>
+    /// 每个文件要一次 <c>/mods/{项目}/files/{文件}</c> 才拿得到文件名、大小、SHA1 和地址。
+    /// 这里**按顺序**跑：一个 200 模组的包就是 200 次请求，而免费密钥每小时约 1000 次，
+    /// 并发只会更快撞上 429。慢一点但能装完，比中途被限流打断好。
+    /// </para>
+    ///
+    /// <para>
+    /// 拿不到地址的两类会进 <c>unresolved</c>：作者关掉第三方分发、文件被删。
+    /// 这不是错误，只是这一条得手动补 —— 包的其他部分照装。
+    /// </para>
+    /// </summary>
+    private static async Task<(List<ModpackFile> Files, List<string> Unresolved)> ResolveCurseForgeFilesAsync(
+        IReadOnlyList<CurseForgeRef> refs,
+        Action<int, int> onStep,
+        CancellationToken ct)
+    {
+        var files = new List<ModpackFile>();
+        var unresolved = new List<string>();
+
+        for (var i = 0; i < refs.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            onStep(i, refs.Count);
+
+            var reference = refs[i];
+
+            try
+            {
+                var file = await CurseForgeApi.GetFileAsync(reference.ProjectId, reference.FileId, ct)
+                    .ConfigureAwait(false);
+
+                if (file is null)
+                {
+                    unresolved.Add($"{reference.ProjectId}/{reference.FileId}（文件已下架）");
+                    continue;
+                }
+
+                var name = Path.GetFileName(file.FileName);
+                if (string.IsNullOrWhiteSpace(name))
+                    name = $"{reference.ProjectId}-{reference.FileId}.jar";
+
+                // 列表接口一般不缺地址；缺了再问一次 download-url（作者可能后来打开了开关）
+                var url = file.DownloadUrl;
+                if (string.IsNullOrWhiteSpace(url))
+                {
+                    url = await CurseForgeApi
+                        .GetDownloadUrlAsync(reference.ProjectId, reference.FileId, ct)
+                        .ConfigureAwait(false);
+                }
+
+                if (string.IsNullOrWhiteSpace(url))
+                {
+                    unresolved.Add($"{name}（作者没有开放第三方下载）");
+                    continue;
+                }
+
+                files.Add(new ModpackFile
+                {
+                    // CurseForge 清单里的 files[] 全都是模组，统一进 mods/
+                    Path = "mods/" + name,
+                    Url = url,
+                    Size = file.FileLength,
+                    Sha1 = file.Sha1 ?? string.Empty,
+                });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(
+                    ex, "解析 CurseForge 文件失败：{Project}/{File}", reference.ProjectId, reference.FileId);
+
+                unresolved.Add($"{reference.ProjectId}/{reference.FileId}（{Describe(ex)}）");
+            }
+        }
+
+        onStep(refs.Count, refs.Count);
+        return (files, unresolved);
     }
 
     // ==================== 基础版本 ====================
@@ -1428,6 +1592,27 @@ public static class ModpackInstaller
             return false;
         value = s;
         return true;
+    }
+
+    /// <summary>
+    /// 读一个整数。CurseForge 的 <c>projectID</c> / <c>fileID</c> 正常是数字，
+    /// 但手改过的包偶尔会写成字符串，两种都认。
+    /// </summary>
+    private static int GetInt(JsonElement obj, string prop)
+    {
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el))
+            return 0;
+
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var number))
+            return number;
+
+        if (el.ValueKind == JsonValueKind.String
+            && int.TryParse(el.GetString(), out var parsed))
+        {
+            return parsed;
+        }
+
+        return 0;
     }
 
     /// <summary>

@@ -30,6 +30,12 @@ public sealed class DownloadResourcesPage : ShellPage
     private TextBlock _emptyText = null!;
     private Button _retry = null!;
 
+    /// <summary>正在重建标签下拉：期间选中项的变化不算用户操作。</summary>
+    private bool _refillingTags;
+
+    /// <summary>已经排了一次重建，别重复排队。</summary>
+    private bool _tagsRefillQueued;
+
     public DownloadResourcesPage()
     {
         Load("Ui.Pages.DownloadResourcesPage.xaml", _vm);
@@ -61,7 +67,19 @@ public sealed class DownloadResourcesPage : ShellPage
 
         _search.Submitted += () => _vm.SearchCommand.Execute(null);
         _source.SelectionChanged += index => _vm.SelectedSource = _vm.Sources[index];
-        _tag.SelectionChanged += index => _vm.SelectedTag = _vm.Tags[index];
+
+        // 标签候选是「来源 + 分类」的函数：换来源会整批换掉（CurseForge 的分类名和
+        // Modrinth 的 slug 完全不是一套），所以下拉框要跟着重建，不能只填一次。
+        _vm.Tags.CollectionChanged += (_, _) => RefillTags();
+
+        _tag.SelectionChanged += index =>
+        {
+            // RefillTags 里的 Clear/Add 会短暂把选中项置成 -1，别把越界索引喂给 VM
+            if (_refillingTags || index < 0 || index >= _vm.Tags.Count)
+                return;
+
+            _vm.SelectedTag = _vm.Tags[index];
+        };
         _sort.SelectionChanged += index => _vm.SelectedSort = _vm.Sorts[index];
         _version.SelectionChanged += index => _vm.SelectedVersion = _vm.MinecraftVersions[index];
         _loader.SelectionChanged += index => _vm.SelectedLoader = _vm.Loaders[index];
@@ -108,6 +126,32 @@ public sealed class DownloadResourcesPage : ShellPage
 
     private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncList();
 
+    /// <summary>重建「标签」下拉（VM 换了来源或分类时会整批替换候选项）。</summary>
+    private void RefillTags()
+    {
+        // 一次重建会连着发 Reset + N 个 Add，逐个都重建的话 40 个分类就要重填 40 遍。
+        // 合并到下一帧做一次就够 —— 中间那些半成品状态本来也没人看得到。
+        if (_tagsRefillQueued)
+            return;
+
+        _tagsRefillQueued = true;
+        Ui.Dispatcher.Post(() =>
+        {
+            _tagsRefillQueued = false;
+
+            _refillingTags = true;
+            try
+            {
+                Fill(_tag, _vm.Tags);
+                _tag.SelectedIndex = _vm.Tags.Count > 0 ? 0 : -1;
+            }
+            finally
+            {
+                _refillingTags = false;
+            }
+        });
+    }
+
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)
@@ -119,6 +163,13 @@ public sealed class DownloadResourcesPage : ShellPage
 
             case nameof(DownloadResourcesViewModel.CountText):
                 _count.Text = _vm.CountText;
+                break;
+
+            // 加载失败 / 缺密钥 / 该来源没有这个分区：这些都不是「筛选太窄」，
+            // 空状态必须把原因原样透出来，否则用户改半天筛选也试不出来。
+            case nameof(DownloadResourcesViewModel.HasError):
+            case nameof(DownloadResourcesViewModel.ErrorText):
+                SyncStatus();
                 break;
         }
     }
@@ -145,6 +196,12 @@ public sealed class DownloadResourcesPage : ShellPage
         _empty.IsVisible = empty;
         _loading.IsVisible = _vm.IsLoading && _list.Items.Count == 0;
         _retry.IsVisible = empty;
+
+        // 空状态下把「为什么空」写出来：网络失败、缺密钥、来源没有这个分区各有各的说法
+        if (empty && !string.IsNullOrWhiteSpace(_vm.ErrorText) && _vm.HasError)
+            _emptyText.Text = _vm.ErrorText;
+        else if (empty)
+            _emptyText.Text = "没有匹配的资源，换个关键词或筛选条件试试";
     }
 
     /// <summary>
@@ -172,7 +229,8 @@ public sealed class DownloadResourcesPage : ShellPage
         // 先把选中态清掉：从详情页返回后再点同一行还能再次进入
         _list.SelectedIndex = -1;
 
-        AppServices.Shell?.ShowModDetail(mod.ProjectId, _vm.ProjectType);
+        // 来源一起带过去：CurseForge 的条目要按数字 id 走另一套接口
+        AppServices.Shell?.ShowModDetail(mod.ProjectId, _vm.ProjectType, mod.Source);
     }
 
     private void OnSearch()

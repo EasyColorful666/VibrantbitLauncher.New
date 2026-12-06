@@ -810,7 +810,7 @@ public sealed class Shell
     /// 打开资源详情（「模组文件」页）：列出一个项目的所有可下载文件，
     /// 支持装进实例、装成新实例、另存为。
     /// </summary>
-    public void ShowModDetail(string projectId, string? projectType = null)
+    public void ShowModDetail(string projectId, string? projectType = null, string? source = null)
     {
         if (string.IsNullOrWhiteSpace(projectId))
             return;
@@ -818,7 +818,7 @@ public sealed class Shell
         ShowPage("modDetail");
 
         if (_current is ModDetailPage page)
-            _ = page.LoadForProject(projectId, projectType);
+            _ = page.LoadForProject(projectId, projectType, source);
     }
 
     /// <summary>切到「版本」页并直接展开某个实例的模组/存档管理。</summary>

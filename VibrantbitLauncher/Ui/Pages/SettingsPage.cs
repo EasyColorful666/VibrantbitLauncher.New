@@ -594,8 +594,71 @@ public sealed class SettingsPage : ShellPage
             return Row("自定义源地址", "一行一个 https 地址，按顺序尝试", box);
         }, "自定义 下载源 地址 maven", Stacked: true));
 
-        var speed = new SectionDef { Caption = "速度与并发" };
+        // 社区资源：CurseForge 的密钥。放进「网络」是因为它跟下载有关，
+        // 而不是放进「账户」——它不是账号，是一把访问闸门的钥匙。
+        var community = new SectionDef
+        {
+            Caption = "社区资源",
+            Note = "填好密钥后，下载中心里把「来源」切到 CurseForge 就能搜到那边的模组与整合包。"
+        };
 
+        community.Rows.Add(new RowDef("CurseForge API 密钥",
+            "免费申请，只存在本机；导出配置备份时不会带上它", () =>
+            {
+                var box = Input(settings.CurseForgeApiKey, "$2a$10$…", 340);
+
+                var status = new TextBlock(string.Empty, 12) { VerticalAlignment = VAlign.Center, Width = 180 };
+                status.AddClass("tertiary");
+
+                // 改完立刻落盘：测试、切页面、重启都要能读到最后一次输入
+                void Save()
+                {
+                    var text = (box.Text ?? string.Empty).Trim();
+                    if (string.Equals(text, settings.CurseForgeApiKey, StringComparison.Ordinal))
+                        return;
+
+                    settings.CurseForgeApiKey = text;
+                    SettingsService.Save();
+
+                    // 密钥换了，缓存的分类表也可能属于另一套权限，直接丢掉重拉
+                    status.Text = text.Length == 0 ? "密钥已清空" : "密钥已保存";
+                }
+
+                box.Submitted += Save;
+
+                var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                strip.Add(box);
+                strip.Add(Btn("测试", async () =>
+                {
+                    Save();
+
+                    if (!CurseForgeApi.IsConfigured)
+                    {
+                        status.Text = "还没填密钥";
+                        return;
+                    }
+
+                    status.Text = "正在验证…";
+
+                    var error = await CurseForgeApi.TestAsync();
+                    if (error is null)
+                    {
+                        status.Text = "密钥可用";
+                        return;
+                    }
+
+                    // 原因单独走轻提示：拼进同一句话里就没法翻译了（词表按整句匹配）
+                    status.Text = "密钥不可用";
+                    Warn(error);
+                }, ButtonKind.Subtle));
+                strip.Add(Btn("去申请", () =>
+                    ShellActions.OpenUrl("https://console.curseforge.com/?#/api-keys"), ButtonKind.Subtle));
+                strip.Add(status);
+
+                return Row("CurseForge API 密钥", "免费申请，只存在本机；导出配置备份时不会带上它", strip);
+            }, "curseforge 密钥 api key 社区", Stacked: true));
+
+        var speed = new SectionDef { Caption = "速度与并发" };
         speed.Rows.Add(new RowDef("速度限制", "0 表示不限速；限速对整台机器的下载都生效",
             () => Slider(settings.DownloadSpeedLimitKb, 0, 10240, 128, v => v <= 0 ? "不限" : $"{v:0} KB/s",
                 v => { settings.DownloadSpeedLimitKb = (int)v; SettingsService.ApplyDownloadSettings(); }), "限速 速度"));
@@ -653,8 +716,8 @@ public sealed class SettingsPage : ShellPage
         {
             Name = "网络",
             Icon = IconPaths.Globe,
-            Keywords = "网络 下载 源 镜像 速度 测速 联机",
-            Sections = { source, speed, diagnostic, lan }
+            Keywords = "网络 下载 源 镜像 速度 测速 联机 curseforge 密钥",
+            Sections = { source, community, speed, diagnostic, lan }
         };
     }
 
