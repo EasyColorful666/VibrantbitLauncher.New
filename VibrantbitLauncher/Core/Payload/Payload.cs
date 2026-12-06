@@ -18,11 +18,21 @@ namespace VibrantbitLauncher;
 /// </para>
 ///
 /// <para>
+/// <b>为什么全程走磁盘、不在内存里摊开</b>：早先的实现是一边解 Brotli 一边把整包
+/// （解开后近 20 MB）灌进 MemoryStream，再逐条读出来复制进字典 —— 启动瞬间峰值能到
+/// 六七十 MB，而且那几块大数组直接进大对象堆（LOH），之后一直挂在进程上
+/// （实测 LOH 常驻 45 MB、碎片 8 MB）。现在改成：
+/// 资源流 → 临时文件（顺便算散列）→ 逐条解到缓存目录 → 只保留「名字 → 文件路径」。
+/// 托管程序集用 <c>LoadFromAssemblyPath</c> 映射加载，资源按需开文件流，
+/// 进程里不再有任何一份载荷数据的副本。
+/// </para>
+///
+/// <para>
 /// <b>运行时怎么接</b>：
-/// 托管程序集 → <see cref="AssemblyLoadContext.Default"/> 的 Resolving 事件，按名字从内存加载；
-/// 原生库 → 落到 <c>%LOCALAPPDATA%\VibrantbitLauncher\runtime\&lt;载荷散列&gt;\</c>，再用
+/// 托管程序集 → <see cref="AssemblyLoadContext.Default"/> 的 Resolving 事件，按名字从缓存目录加载；
+/// 原生库 → 落在 <c>%LOCALAPPDATA%\VibrantbitLauncher\runtime\&lt;载荷散列&gt;\</c>，再用
 /// DllImportResolver 指过去（SkiaSharp 的 DllImport 只写死了 "libSkiaSharp"，磁盘上必须真有一个文件）；
-/// 资源（图片 / 字体）→ 挂在 <see cref="Vibrant.UI.EmbeddedAssets.Provider"/> 上，按名字直接给流。
+/// 资源（图片 / 字体）→ 挂在 <see cref="Vibrant.UI.EmbeddedAssets.Provider"/> 上，按名字开文件流。
 /// </para>
 ///
 /// <para>
@@ -37,8 +47,11 @@ internal static class Payload
     private const byte KindNative = 1;
     private const byte KindAsset = 2;
 
-    private static readonly Dictionary<string, byte[]> Assemblies = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, byte[]> Assets = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>解包目录里的索引文件：一行一条「类型 \t 名字」。</summary>
+    private const string IndexFileName = "payload.idx";
+
+    private static readonly Dictionary<string, string> AssemblyFiles = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, string> AssetFiles = new(StringComparer.OrdinalIgnoreCase);
 
     private static string? _nativePath;
     private static bool _installed;
@@ -55,81 +68,73 @@ internal static class Payload
         if (_installed)
             return;
 
+        string? tempFile = null;
+
         try
         {
             var assembly = typeof(Payload).Assembly;
             using var resource = assembly.GetManifestResourceStream(ResourceName);
 
+            // 多文件构建（或者别的形态）没有载荷：磁盘上就有 dll，正常加载即可。
             if (resource is null)
                 return;
 
-            using var buffered = new MemoryStream();
-            resource.CopyTo(buffered);
-            var compressed = buffered.ToArray();
+            // ① 资源流 → 临时文件，边写边算散列。不在这里 ToArray()：
+            //    压缩包本身 6 MB，摊进内存就是一块直接进 LOH 的大数组。
+            tempFile = Path.Combine(Path.GetTempPath(), $"vbl-payload-{Environment.ProcessId}.bin");
 
-            var cacheKey = Convert.ToHexString(SHA256.HashData(compressed))[..16].ToLowerInvariant();
-
-            using var decompressed = new MemoryStream();
-            using (var brotli = new BrotliStream(new MemoryStream(compressed), CompressionMode.Decompress))
-                brotli.CopyTo(decompressed);
-
-            decompressed.Position = 0;
-            using var reader = new BinaryReader(decompressed, Encoding.UTF8);
-
-            var magic = reader.ReadBytes(4);
-            if (magic.Length != 4 || magic[0] != (byte)'V' || magic[1] != (byte)'B'
-                || magic[2] != (byte)'L' || magic[3] != (byte)'P')
+            string cacheKey;
+            using (var sha = SHA256.Create())
             {
-                Log("载荷魔数不对，跳过");
-                return;
-            }
-
-            var version = reader.ReadByte();
-            if (version != 1)
-            {
-                Log($"载荷版本 {version} 不认识，跳过");
-                return;
-            }
-
-            var count = reader.ReadInt32();
-            var nativeBytes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-
-            for (var i = 0; i < count; i++)
-            {
-                var kind = reader.ReadByte();
-
-                // MSBuild 的 %(RecursiveDir) 展开成反斜杠，资源键统一按正斜杠存。
-                var name = reader.ReadString().Replace('\\', '/');
-                var length = reader.ReadInt32();
-                var bytes = reader.ReadBytes(length);
-
-                switch (kind)
+                using (var target = File.Create(tempFile))
+                using (var crypto = new CryptoStream(target, sha, CryptoStreamMode.Write, leaveOpen: true))
                 {
-                    case KindAssembly:
-                        Assemblies[name] = bytes;
-                        break;
-
-                    case KindNative:
-                        nativeBytes[name] = bytes;
-                        break;
-
-                    case KindAsset:
-                        Assets[name] = bytes;
-                        break;
+                    resource.CopyTo(crypto);
+                    crypto.FlushFinalBlock();
                 }
+
+                cacheKey = Convert.ToHexString(sha.Hash!)[..16].ToLowerInvariant();
+            }
+
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "VibrantbitLauncher",
+                "runtime",
+                cacheKey);
+
+            var indexFile = Path.Combine(directory, IndexFileName);
+
+            if (!TryReadIndex(indexFile, directory))
+            {
+                Extract(tempFile, directory, indexFile);
+                if (!TryReadIndex(indexFile, directory))
+                    throw new InvalidOperationException("解包后的索引文件读不出来");
+            }
+            else
+            {
+                Log("复用上次解好的载荷目录");
             }
 
             AssemblyLoadContext.Default.Resolving += OnResolving;
 
-            ExtractNative(nativeBytes, cacheKey);
+            HookNative();
 
             _installed = true;
-            Log($"载荷已装载：程序集 {Assemblies.Count} 个，资源 {Assets.Count} 个，原生库 {(nativeBytes.Count > 0 ? "已解出" : "无")}");
+            Log($"载荷已装载：程序集 {AssemblyFiles.Count} 个，资源 {AssetFiles.Count} 个，"
+                + $"原生库 {(string.IsNullOrEmpty(_nativePath) ? "无" : "已就绪")}");
         }
         catch (Exception ex)
         {
             // 载荷坏了不该让启动器直接躺下：退回普通多文件加载，让真正的问题在别处暴露。
             Log("载荷装载失败：" + ex.GetType().Name + ": " + ex.Message);
+        }
+        finally
+        {
+            // 压缩包已经解开，临时文件用完就删；删不掉也不影响运行。
+            if (tempFile is not null)
+            {
+                try { File.Delete(tempFile); } catch { /* 被占用就算了 */ }
+            }
         }
     }
 
@@ -154,7 +159,155 @@ internal static class Payload
     public static Stream? OpenAsset(string path)
     {
         var key = path.Replace('\\', '/').TrimStart('/');
-        return Assets.TryGetValue(key, out var bytes) ? new MemoryStream(bytes, writable: false) : null;
+        if (!AssetFiles.TryGetValue(key, out var file))
+            return null;
+
+        try
+        {
+            return new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (Exception ex)
+        {
+            Log($"资源打不开（{key}）：{ex.GetType().Name}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 把载荷逐条解到 <paramref name="directory"/> 下。
+    ///
+    /// <para>
+    /// 用 80 KB 的共享缓冲一块块搬，<b>不</b> <c>ReadBytes(length)</c>：
+    /// 那样每条都要新分配一块和条目等长的数组（libSkiaSharp 一份就 10.9 MB，直接进 LOH）。
+    /// </para>
+    /// </summary>
+    private static void Extract(string payloadFile, string directory, string indexFile)
+    {
+        Directory.CreateDirectory(directory);
+
+        using var file = File.OpenRead(payloadFile);
+        using var brotli = new BrotliStream(file, CompressionMode.Decompress);
+        using var reader = new BinaryReader(brotli, Encoding.UTF8);
+
+        var magic = reader.ReadBytes(4);
+        if (magic.Length != 4 || magic[0] != (byte)'V' || magic[1] != (byte)'B'
+            || magic[2] != (byte)'L' || magic[3] != (byte)'P')
+        {
+            throw new InvalidDataException("载荷魔数不对");
+        }
+
+        var version = reader.ReadByte();
+        if (version != 1)
+            throw new InvalidDataException($"载荷版本 {version} 不认识");
+
+        var count = reader.ReadInt32();
+        var buffer = new byte[81920];
+        var index = new StringBuilder(count * 48);
+
+        for (var i = 0; i < count; i++)
+        {
+            var kind = reader.ReadByte();
+
+            // MSBuild 的 %(RecursiveDir) 展开成反斜杠，资源键统一按正斜杠存。
+            var name = reader.ReadString().Replace('\\', '/');
+            var length = reader.ReadInt32();
+
+            var target = TargetFile(directory, kind, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+            using (var output = File.Create(target, length > 0 ? Math.Min(length, 1 << 16) : 8192))
+            {
+                var remaining = length;
+                while (remaining > 0)
+                {
+                    var read = reader.Read(buffer, 0, Math.Min(buffer.Length, remaining));
+                    if (read <= 0)
+                        throw new EndOfStreamException("载荷被截断");
+
+                    output.Write(buffer, 0, read);
+                    remaining -= read;
+                }
+            }
+
+            index.Append((char)('0' + kind)).Append('\t').Append(name).Append('\n');
+
+            if (kind == KindNative && IsSkiaNative(name))
+                _nativePath = target;
+        }
+
+        File.WriteAllText(indexFile, index.ToString());
+    }
+
+    /// <summary>读索引文件，把「名字 → 路径」装回字典。目录里东西不全就返回 false（触发重新解包）。</summary>
+    private static bool TryReadIndex(string indexFile, string directory)
+    {
+        AssemblyFiles.Clear();
+        AssetFiles.Clear();
+
+        if (!File.Exists(indexFile))
+            return false;
+
+        try
+        {
+            foreach (var line in File.ReadLines(indexFile))
+            {
+                var tab = line.IndexOf('\t');
+                if (tab <= 0)
+                    continue;
+
+                var kind = line[0];
+                var name = line[(tab + 1)..];
+                var path = TargetFile(directory, (byte)(kind - '0'), name);
+
+                if (!File.Exists(path))
+                    return false;
+
+                switch (kind)
+                {
+                    case '0':
+                        AssemblyFiles[name] = path;
+                        break;
+
+                    case '1':
+                        if (IsSkiaNative(name))
+                            _nativePath = path;
+                        break;
+
+                    case '2':
+                        AssetFiles[name] = path;
+                        break;
+                }
+            }
+
+            // 索引存在但一条都没认出来（比如被截断成空文件）：当作没解过。
+            return AssemblyFiles.Count > 0 || AssetFiles.Count > 0;
+        }
+        catch (Exception ex)
+        {
+            Log("读索引失败：" + ex.GetType().Name);
+            return false;
+        }
+    }
+
+    /// <summary>条目落在缓存目录下的哪个文件。目录分三类，名字里的 <c>/</c> 摊成子目录。</summary>
+    private static string TargetFile(string directory, byte kind, string name)
+    {
+        var folder = kind switch
+        {
+            KindAssembly => "asm",
+            KindNative => "nat",
+            _ => "asset"
+        };
+
+        var relative = name.Replace('/', Path.DirectorySeparatorChar);
+        var root = Path.GetFullPath(directory) + Path.DirectorySeparatorChar;
+        var target = Path.GetFullPath(Path.Combine(root, folder, relative));
+
+        // 防 zip slip：载荷是自家构建产出的，但路径拼接这一步不该给"../"留口子。
+        if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("载荷条目路径越界：" + name);
+
+        return target;
     }
 
     private static Assembly? OnResolving(AssemblyLoadContext context, AssemblyName name)
@@ -163,61 +316,23 @@ internal static class Payload
             return null;
 
         var key = name.Name.Contains(',') ? name.Name : name.Name + ".dll";
-        if (!Assemblies.TryGetValue(key, out var bytes))
+        if (!AssemblyFiles.TryGetValue(key, out var path))
             return null;
 
-        using var stream = new MemoryStream(bytes, writable: false);
-        return context.LoadFromStream(stream);
+        // 映射加载：程序集镜像由系统管，托管堆里不留副本（对比 LoadFromStream 要一整块 byte[]）。
+        return context.LoadFromAssemblyPath(path);
     }
 
-    /// <summary>
-    /// 原生库文件名按平台不同：Windows 是 libSkiaSharp.dll，Linux 是 libSkiaSharp.so。
-    /// 只判前缀，别写死扩展名 —— 写死的话 Linux 包解得出 .so 却挂不上解析器，
-    /// SkiaSharp 的 DllImport("libSkiaSharp") 会直接在缓存目录之外找库然后崩掉。
-    /// </summary>
     private static bool IsSkiaNative(string name)
         => name.StartsWith("libSkiaSharp.", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>原生库落盘 + 给 SkiaSharp 挂 DllImportResolver。</summary>
-    private static void ExtractNative(Dictionary<string, byte[]> nativeBytes, string cacheKey)
+    /// <summary>给 SkiaSharp 挂 DllImportResolver，指到解出来的那份原生库。</summary>
+    private static void HookNative()
     {
-        if (nativeBytes.Count == 0)
+        if (_nativePath is null)
             return;
 
-        var directory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "VibrantbitLauncher",
-            "runtime",
-            cacheKey);
-
-        Directory.CreateDirectory(directory);
-
-        string? skiaPath = null;
-
-        foreach (var (name, bytes) in nativeBytes)
-        {
-            var target = Path.Combine(directory, name);
-
-            // 大小一致就认为已经解过：缓存目录带载荷散列，内容变了会换目录。
-            if (File.Exists(target) && new FileInfo(target).Length == bytes.Length)
-            {
-                if (IsSkiaNative(name))
-                    skiaPath = target;
-                continue;
-            }
-
-            var temporary = target + ".tmp";
-            File.WriteAllBytes(temporary, bytes);
-            File.Move(temporary, target, overwrite: true);
-
-            if (IsSkiaNative(name))
-                skiaPath = target;
-        }
-
-        if (skiaPath is null)
-            return;
-
-        _nativePath = skiaPath;
+        var skiaPath = _nativePath;
 
         try
         {

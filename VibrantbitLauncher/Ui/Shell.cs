@@ -760,6 +760,24 @@ public sealed class Shell
         Root.InvalidateMeasure();
 
         PlayEnterMotion();
+
+        // 建页那批临时对象 + 新页面的像素已经画完了，把冷页交还系统一次
+        // （内部按 5 秒节流，连着翻页不会反复抖）。不这么做的话翻几页内存就
+        // 停在三十多 MB 下不来 —— 旧页面虽然没人引用，但页还赖在工作集里。
+        TrimAfterNavigation();
+    }
+
+    private static async void TrimAfterNavigation()
+    {
+        try
+        {
+            await Task.Delay(1200).ConfigureAwait(false);
+            MemoryTrim.Trim(minIntervalMs: 5000);
+        }
+        catch (Exception)
+        {
+            // 回收失败不影响界面
+        }
     }
 
     /// <summary>

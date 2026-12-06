@@ -31,6 +31,12 @@ public sealed class DownloadHubPage : ShellPage
     /// <summary>分类栏的错开淡入驱动器（0 尺寸，挂在页根上）。</summary>
     private readonly NavFade _navFade = new();
 
+    /// <summary>右栏换分区时的淡入 + 上浮（同上，0 尺寸挂在页根上）。</summary>
+    private readonly ContentFade _fade = new();
+
+    /// <summary>首屏那一次不播内部淡入：外壳已经在做整页进场，叠起来会慢半拍。</summary>
+    private bool _built;
+
     private StackPanel _categoryHost = null!;
     private Border _host = null!;
 
@@ -73,7 +79,12 @@ public sealed class DownloadHubPage : ShellPage
 
         // 驱动器挂在页根上：它是 0 尺寸、不参与命中，只借全树的 Tick 推进透明度。
         if (Root is Grid root)
+        {
             root.Add(_navFade);
+            root.Add(_fade);
+        }
+
+        _built = true;
     }
 
     public override void OnShown()
@@ -145,6 +156,11 @@ public sealed class DownloadHubPage : ShellPage
 
         page.Root.IsVisible = true;
         page.OnShown();
+
+        // 换分区 = 换一整屏内容，没有这一步就是"啪"地跳过去，
+        // 和旁边有转场的页面摆在一起像漏做了动效。首屏那次交给外壳的整页进场。
+        if (_built)
+            _fade.Play(page.Root);
     }
 
     private ShellPage Resolve(int index)

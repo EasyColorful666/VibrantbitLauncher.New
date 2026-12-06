@@ -1106,10 +1106,11 @@ namespace VibrantbitLauncher.ViewModels.Pages
 
                 try { Diag($"Process Id: {rawProcess.Id}, HasExited: {rawProcess.HasExited}, StartTime: {rawProcess.StartTime}"); } catch (Exception ex) { Diag($"Process info error: {ex.Message}"); }
 
-                // 捕获输出
-                rawProcess.OutputDataReceived += (_, e) => { if (!string.IsNullOrEmpty(e.Data)) { Diag($"[STDOUT] {e.Data}"); writeLog(DateTime.Now.ToString("HH:mm:ss"), e.Data); } };
+                // 游戏输出：stdout 不再挂管道 —— 挂上就等于把游戏和启动器用一根管子拴住，
+                // 启动器一退出管道就断，游戏那边写日志会炸。Minecraft 自己会把全部输出写进
+                // <gameDir>/logs/latest.log，需要时去那里看即可。
+                // stderr 留着：JVM 起不来（参数错、内存不够）时唯一有信息量的地方就在这。
                 rawProcess.ErrorDataReceived += (_, e) => { if (!string.IsNullOrEmpty(e.Data)) { Diag($"[STDERR] {e.Data}"); writeLog(DateTime.Now.ToString("HH:mm:ss"), "[ERR] " + e.Data); } };
-                rawProcess.BeginOutputReadLine();
                 rawProcess.BeginErrorReadLine();
 
                 // 等待 3 秒后再次检查进程状态
@@ -1414,7 +1415,15 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 FileName = java.JavaPath,
                 WorkingDirectory = mcFolder,
                 UseShellExecute = false,
-                RedirectStandardOutput = true,
+
+                // 不重定向 stdout：重定向会把游戏和启动器用一根匿名管道拴在一起，
+                // 启动器退出（托盘里点「退出」、崩溃、被任务管理器结束）管道就断，
+                // 游戏再往 System.out 写就会抛 IOException。不挂管道之后二者是彻底
+                // 独立的两个进程，关掉启动器也不影响已经开着的游戏。
+                // 游戏自己的输出照旧在 <gameDir>/logs/latest.log。
+                RedirectStandardOutput = false,
+
+                // stderr 保留：JVM 起不来时（参数错 / -Xmx 过大 / 缺 dll）只有这里有话说。
                 RedirectStandardError = true,
                 CreateNoWindow = true,
             };

@@ -17,6 +17,7 @@ public sealed class MotionHost : Element
     private Element? _pageTarget;
     private double _pageElapsed = -1;
     private string _pageMode = "Slide";
+    private bool _pageStarted;
 
     private Element? _wallpaper;
     private double _wallPhase;
@@ -30,6 +31,7 @@ public sealed class MotionHost : Element
         _pageTarget = target;
         _pageMode = Motion.AnimationEnabled ? mode : "None";
         _pageElapsed = _pageMode is "Slide" or "Fade" ? 0 : -1;
+        _pageStarted = false;
 
         if (_pageElapsed == 0)
         {
@@ -152,23 +154,34 @@ public sealed class MotionHost : Element
         // ===== 页面进场 =====
         if (_pageElapsed >= 0 && _pageTarget is not null)
         {
-            _pageElapsed += dt * Motion.SpeedFactor;
-            var p = Math.Clamp(_pageElapsed / PageDuration, 0, 1);
-            var eased = 1 - Math.Pow(1 - p, 3);
-
-            _pageTarget.Opacity = eased;
-            _pageTarget.RenderOffset = new Point(0, _pageMode == "Slide" ? (1 - eased) * PageOffset : 0);
-
-            if (p >= 1)
+            // 换页那一帧要先建页、排版（下载中心能到上百毫秒），这一帧的 dt 是真实间隔 ——
+            // 直接算进去会把 250ms 一口气吃掉大半，表现就是"这个页面没有动画"。
+            // 所以第一帧只负责让新页面按起始状态画一次，从第二帧才开始计时。
+            if (!_pageStarted)
             {
-                _pageTarget.Opacity = 1;
-                _pageTarget.RenderOffset = new Point(0, 0);
-                _pageElapsed = -1;
-                _pageTarget = null;
+                _pageStarted = true;
+                alive = true;
             }
             else
             {
-                alive = true;
+                _pageElapsed += Math.Min(dt, 0.05) * Motion.SpeedFactor;
+                var p = Math.Clamp(_pageElapsed / PageDuration, 0, 1);
+                var eased = 1 - Math.Pow(1 - p, 3);
+
+                _pageTarget.Opacity = eased;
+                _pageTarget.RenderOffset = new Point(0, _pageMode == "Slide" ? (1 - eased) * PageOffset : 0);
+
+                if (p >= 1)
+                {
+                    _pageTarget.Opacity = 1;
+                    _pageTarget.RenderOffset = new Point(0, 0);
+                    _pageElapsed = -1;
+                    _pageTarget = null;
+                }
+                else
+                {
+                    alive = true;
+                }
             }
         }
 

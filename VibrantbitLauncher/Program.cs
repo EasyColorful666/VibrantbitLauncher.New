@@ -116,10 +116,14 @@ internal static class Program
             // 账户恢复要在建窗之前：页面构造时会读当前账户。
             AccountRestorer.Restore();
 
+            // 帧循环（下一句）是阻塞的，所以回收循环必须在这之前挂上去。
+            // 启动器是常驻的：首屏画完之后那几块像素缓冲、字体位图和 JIT 代码页就不再变热，
+            // 闲置时交还给系统，任务管理器上的内存才不会一直停在高位。
+            StartIdleMemoryTrim();
+
             shell.Start();
 
-            StartupTrace.MarkExit("normal");
-        }
+            StartupTrace.MarkExit("normal");        }
         catch (Exception ex)
         {
             // 先走不依赖日志 / UI 的通道，再写 Serilog —— 这时 LogService 可能还没起来。
@@ -143,5 +147,39 @@ internal static class Program
             SingleInstanceGuard.Release();
             try { Log.CloseAndFlush(); } catch { /* 忽略 */ }
         }
+    }
+
+    /// <summary>
+    /// 闲置回收：启动稳定后做一次，之后每 90 秒一次。
+    ///
+    /// <para>
+    /// 用一次性 <see cref="Task"/> 而不是 <c>DispatcherTimer</c>：这个循环跟界面无关，
+    /// 跑了也不该让帧循环多醒一次。间隔取 90 秒 —— 太密会和"每帧重绘"抢同一批页，
+    /// 表现成界面偶尔顿一下；太长又等于没做。
+    /// </para>
+    /// </summary>
+    private static void StartIdleMemoryTrim()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                // 首屏 + 各页面 warmup 之后的第一次回收。前面那段是启动期，
+                // 正在拼命分配，这时候抽走工作集只会让启动更慢。
+                await Task.Delay(TimeSpan.FromSeconds(12)).ConfigureAwait(false);
+                MemoryTrim.Trim();
+
+                while (true)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(90)).ConfigureAwait(false);
+                    MemoryTrim.Trim();
+                }
+            }
+            catch (Exception ex)
+            {
+                // 回收失败（或者被限制的会话）不该影响启动器本身。
+                try { Log.Debug(ex, "闲置内存回收循环退出"); } catch { /* 日志还没起来 */ }
+            }
+        });
     }
 }

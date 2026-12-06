@@ -11,7 +11,7 @@
     <AssemblyName>VibrantbitLauncher</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
-    <Version>1.0.17.1</Version>
+    <Version>1.0.17.2</Version>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <Copyright>Copyright (C) 2026 EasyColorful666</Copyright>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
@@ -51,7 +51,22 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>
     <PublishTrimmed>False</PublishTrimmed>
+
+    <!--
+      ===== 常驻小工具的 GC 档位 =====
+      这台启动器大部分时间是"停在某页上不动"，堆里长期只有几百 KB 的活对象。
+      默认档为了让吞吐好看会留着多代堆和后台 GC 线程，白白占着几十 MB 的预留。
+      工作站 GC + 不并发 + 不保留 VM：堆一缩就把页还给系统。
+    -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 0~9，越大越激进：让 GC 宁可多回收几次也别把堆撑大。 -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
 
   <!-- 发布目录里只留 exe：框架项目的 pdb 会被一起复制过来，交付时用不上。 -->
   <Target Name="StripSymbolsFromPublish" AfterTargets="Publish">
