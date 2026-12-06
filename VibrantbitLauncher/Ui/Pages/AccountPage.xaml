@@ -32,10 +32,16 @@
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
 
-          <Border Grid.Column="0" Width="72" Height="72" CornerRadius="999" BorderThickness="2"
-                  VerticalAlignment="Center">
-            <Image x:Name="heroAvatar" Width="68" Height="68" CornerRadius="999" Stretch="UniformToFill"
-                   SourcePath="{Binding SelectedSkinPath}" />
+          <Border x:Name="heroAvatarRing" Grid.Column="0" Width="72" Height="72" CornerRadius="999"
+                  BorderThickness="2" VerticalAlignment="Center">
+            <Grid>
+              <!--  没登录时给一个自绘的头肩剪影：一个空圈看起来像"头像加载失败"。  -->
+              <IconView x:Name="heroAvatarFallback" Size="34"
+                        IconData="M12 4 A4 4 0 1 1 11.99 4 M4 20 C4 16.4 7.6 14 12 14 S20 16.4 20 20"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" />
+              <Image x:Name="heroAvatar" Width="68" Height="68" CornerRadius="999" Stretch="UniformToFill"
+                     SourcePath="{Binding SelectedSkinPath}" />
+            </Grid>
           </Border>
 
           <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" Spacing="4">

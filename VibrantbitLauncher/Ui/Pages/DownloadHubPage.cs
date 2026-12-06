@@ -28,6 +28,9 @@ public sealed class DownloadHubPage : ShellPage
     private readonly Dictionary<int, ShellPage> _pages = new();
     private readonly Dictionary<int, NavItem> _items = new();
 
+    /// <summary>分类栏的错开淡入驱动器（0 尺寸，挂在页根上）。</summary>
+    private readonly NavFade _navFade = new();
+
     private StackPanel _categoryHost = null!;
     private Border _host = null!;
 
@@ -58,12 +61,26 @@ public sealed class DownloadHubPage : ShellPage
         _categoryHost = Find<StackPanel>("CategoryHost");
         _host = Find<Border>("Host");
 
+        // 从别处直达某个分类（启动页的「装整合包」就是这条）优先于"上次停在哪"。
+        if (AppNavigation.PendingDownloadCategory is int pending)
+        {
+            AppNavigation.PendingDownloadCategory = null;
+            _lastCategory = Math.Clamp(pending, 0, Categories.Length - 1);
+        }
+
         BuildCategories();
-        Select(0);
+        Select(Math.Clamp(_lastCategory, 0, Categories.Length - 1));
+
+        // 驱动器挂在页根上：它是 0 尺寸、不参与命中，只借全树的 Tick 推进透明度。
+        if (Root is Grid root)
+            root.Add(_navFade);
     }
 
     public override void OnShown()
     {
+        // 每次进页面，分类栏整体淡入一次（只动透明度，不动位置）。
+        _navFade.Play(_items.OrderBy(pair => pair.Key).Select(pair => (Element)pair.Value).ToList());
+
         // 每次进入下载中心刷新当前分类：用户刚从别处装完东西回来，列表应当是最新的。
         if (_pages.TryGetValue(_current, out var page))
         {
@@ -107,6 +124,7 @@ public sealed class DownloadHubPage : ShellPage
         }
 
         _current = index;
+        _lastCategory = index;
 
         foreach (var (key, item) in _items)
         {

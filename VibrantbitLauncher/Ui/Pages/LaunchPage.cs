@@ -224,7 +224,6 @@ public sealed class LaunchPage : ShellPage
     private void SyncRecent()
     {
         _recentHost.Clear();
-        _recentRow.IsVisible = _vm.ShowRecent && _vm.RecentInstances.Count > 0;
 
         foreach (var recent in _vm.RecentInstances)
         {
@@ -248,6 +247,10 @@ public sealed class LaunchPage : ShellPage
 
             _recentHost.Add(button);
         }
+
+        // 按「真的加进去几个 chip」判断，而不是看 VM 说有没有最近记录：
+        // 两者不一致时会留下一个孤零零的「最近」标签，右边空白 —— 比整行不显示更糟。
+        _recentRow.IsVisible = _vm.ShowRecent && _recentHost.Children.Count > 0;
     }
 
     private void OnSelectionChanged(int index)

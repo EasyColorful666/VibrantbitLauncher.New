@@ -12,6 +12,8 @@ public sealed class AccountPage : ShellPage
     private readonly ListView _list;
     private readonly TextBlock _emptyHint;
     private readonly CheckBox _autoLogin;
+    private readonly Border _heroAvatarRing;
+    private readonly IconView _heroAvatarFallback;
 
     public AccountPage()
     {
@@ -23,6 +25,8 @@ public sealed class AccountPage : ShellPage
         _list = Find<ListView>("UserList");
         _emptyHint = Find<TextBlock>("EmptyHint");
         _autoLogin = Find<CheckBox>("AutoLoginCheck");
+        _heroAvatarRing = Find<Border>("heroAvatarRing");
+        _heroAvatarFallback = Find<IconView>("heroAvatarFallback");
 
         _autoLogin.IsChecked = _vm.AutoLoginLastAccount;
         _autoLogin.Changed += value => _vm.AutoLoginLastAccount = value;
@@ -79,6 +83,14 @@ public sealed class AccountPage : ShellPage
 
         _list.Refresh();
         _emptyHint.IsVisible = snapshot.Count == 0;
+
+        // 头像圈：有当前身份时是强调色，没登录时退成一条灰线 + 一个自绘的头肩剪影。
+        // 以前没登录这里是个纯空圈，看着像头像没加载出来。
+        var theme = Theme.Current;
+        var has = _vm.CurrentUser is not null;
+        _heroAvatarRing.BorderBrush = has ? theme.Accent : theme.Hairline;
+        _heroAvatarFallback.IsVisible = !has;
+        _heroAvatarFallback.Foreground = theme.TextTertiary;
     }
 
     private static User? Row(object sender)

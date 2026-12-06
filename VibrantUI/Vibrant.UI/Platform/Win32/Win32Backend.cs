@@ -35,6 +35,10 @@ public sealed class Win32Backend : WindowBackend
     private IntPtr _dib;
     private IntPtr _oldBitmap;
     private IntPtr _bits;
+
+    /// <summary>从 exe 里取出来的大小两枚窗口图标。留着不释放，见 <see cref="ApplyWindowIcons"/>。</summary>
+    private IntPtr _iconLarge;
+    private IntPtr _iconSmall;
     private SKSurface? _surface;
     private int _pixelWidth;
     private int _pixelHeight;
@@ -207,6 +211,8 @@ public sealed class Win32Backend : WindowBackend
         if (_hwnd == IntPtr.Zero)
             throw new InvalidOperationException($"创建窗口失败，错误码 {Marshal.GetLastWin32Error()}");
 
+        ApplyWindowIcons(hInstance);
+
         _scale = scale;
         EnsureSurface();
 
@@ -230,7 +236,17 @@ public sealed class Win32Backend : WindowBackend
         if (Environment.GetEnvironmentVariable("VUI_DEBUG") == "1")
         {
             GetClientRect(_hwnd, out var dbg);
+
+            // 标题一定要读回来确认：任务栏悬停、Alt+Tab 显示的都是窗口标题，
+            // 只要有一个字符不对，整个应用在系统眼里就是另一个名字。
+            var titleBuf = new System.Text.StringBuilder(256);
+            GetWindowTextW(_hwnd, titleBuf, 256);
+            var clsBuf = new System.Text.StringBuilder(256);
+            GetClassNameW(_hwnd, clsBuf, 256);
+
             Console.WriteLine($"[vui] sysDpi={dpi} scale={_scale} req={_initialWidth}x{_initialHeight} win={winW}x{winH} client={dbg.Right - dbg.Left}x{dbg.Bottom - dbg.Top} logical={ClientSize}");
+            Console.WriteLine($"[vui] title req=[{_title}] len={_title.Length} readback=[{titleBuf}] cls=[{clsBuf}]");
+            Console.WriteLine($"[vui] icons large={_iconLarge} small={_iconSmall}");
         }
     }
 
@@ -402,6 +418,47 @@ public sealed class Win32Backend : WindowBackend
         {
             DestroyMenu(menu);
         }
+    }
+
+    /// <summary>
+    /// 把程序自带的图标挂到窗口上（大图标给任务栏 / Alt+Tab，小图标给悬停缩略图的角标）。
+    ///
+    /// <para>
+    /// 光写 <c>ApplicationIcon</c>（PE 资源里的图标）只够任务栏用 —— 那是 explorer 自己去
+    /// exe 里取的。<b>窗口的 ICON_SMALL 不设</b>，悬停预览左上角和 Alt+Tab 里的小图就会退成
+    /// 系统默认的空白文档图标。这里从 exe 里把大小两枚都取出来，用 WM_SETICON 交给窗口。
+    /// </para>
+    ///
+    /// <para>
+    /// 句柄故意不 DestroyIcon：窗口销毁时系统会回收。提前释放会让已经画出来的任务栏图标变白块。
+    /// </para>
+    /// </summary>
+    private void ApplyWindowIcons(IntPtr hInstance)
+    {
+        IntPtr large = IntPtr.Zero;
+        IntPtr small = IntPtr.Zero;
+        uint count = 0;
+
+        // 优先用进程自己的 exe：单文件发布时图标就在它里面，和任务栏大图标是同一张。
+        var path = Environment.ProcessPath;
+        if (!string.IsNullOrEmpty(path))
+            count = ExtractIconExW(path!, 0, out large, out small, 1);
+
+        if (count == 0)
+        {
+            // 开发时宿主是 dotnet.exe，取不到我们的图标就退回模块句柄。
+            if (ExtractIconExW($"{hInstance}", 0, out large, out small, 1) == 0)
+                return;
+        }
+
+        _iconLarge = large;
+        _iconSmall = small;
+
+        if (large != IntPtr.Zero)
+            SendMessage(_hwnd, WM_SETICON, new IntPtr(ICON_BIG), large);
+
+        if (small != IntPtr.Zero)
+            SendMessage(_hwnd, WM_SETICON, new IntPtr(ICON_SMALL), small);
     }
 
     public override void SetTitle(string title) => SetWindowText(_hwnd, title);
@@ -1273,10 +1330,11 @@ public sealed class Win32Backend : WindowBackend
             }
 
             case WM_CLOSE:
+                // 关闭请求原样交给上层：它可能选择"收进托盘"，那种情况下界面必须原样留着。
+                self.CloseHandledByApp = false;
                 self.RaiseCloseRequested();
 
-                // 应用层可以把关闭改成"收进托盘"：返回 true 就不要销毁窗口
-                if (self.CloseIntercept?.Invoke() == true)
+                if (self.CloseHandledByApp)
                     return IntPtr.Zero;
 
                 DestroyWindow(hwnd);

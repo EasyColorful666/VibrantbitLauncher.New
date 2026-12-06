@@ -189,6 +189,16 @@ public sealed class Application
         _window.ChromeHitTest = HitTestChromeRegion;
         _window.CloseRequested += () =>
         {
+            // 先问应用层要不要真的关。收进托盘时根节点必须原样留着 ——
+            // 以前这里不设防地 Root = null，窗口是藏起来了，但从托盘叫回来只剩一块空白，
+            // 用户看到的就是"点了叉，程序好像死了"。
+            if (_window.CloseIntercept?.Invoke() == true)
+            {
+                _window.CloseHandledByApp = true;
+                return;
+            }
+
+            _window.CloseHandledByApp = false;
             CloseAllPopups();
             Root = null;
         };

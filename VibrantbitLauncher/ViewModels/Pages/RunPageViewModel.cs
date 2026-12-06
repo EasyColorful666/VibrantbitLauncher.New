@@ -449,7 +449,10 @@ namespace VibrantbitLauncher.ViewModels.Pages
             });
 
             OpenModDownloadCommand = new RelayCommand(() => AppNavigation.Navigate("mods"));
-            OpenModpackDownloadCommand = new RelayCommand(() => AppNavigation.Navigate("download"));
+
+            // 整合包是下载中心的第 2 个分类（1 是模组、3 是数据包）。
+            // 以前直接导航到 "download"，那是 hub 里的子页，脱壳后只剩一张没有页头的版本列表。
+            OpenModpackDownloadCommand = new RelayCommand(() => AppNavigation.NavigateToDownload(2));
 
             CancelJavaSetupCommand = new RelayCommand(() =>
             {

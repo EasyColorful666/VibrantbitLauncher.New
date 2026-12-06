@@ -213,9 +213,9 @@
                          Classes="caption" Text="{Binding GreetingText}" IsVisible="{Binding ShowGreeting}" />
             </Grid>
 
-            <TextBlock x:Name="stageVersion" Margin="0,2,0,0" Classes="display" Text="未选择实例" />
+            <TextBlock x:Name="stageVersion" Margin="0,6,0,0" Classes="display" Text="未选择实例" />
 
-            <StackPanel Margin="0,12,0,0" Orientation="Horizontal" Spacing="8">
+            <StackPanel Margin="0,14,0,0" Orientation="Horizontal" Spacing="8">
               <Border Classes="chip">
                 <TextBlock Classes="caption" Text="Minecraft" />
               </Border>
@@ -225,33 +225,37 @@
             </StackPanel>
 
             <StackPanel x:Name="instanceOverview" IsVisible="{Binding ShowInstanceOverview}">
-              <Border Margin="0,12,0,0" Classes="hr" />
+              <!--  分隔线离上面那排胶囊远一点、离下面的数字也远一点：
+                    它是"版本身份"和"体量数据"之间的分界，贴住任一边都会让两半粘成一块。  -->
+              <Border Margin="0,20,0,0" Classes="hr" />
 
               <!--  指标条：有几个实例、占了多少盘 —— 启动器上唯一值得常驻的两个数  -->
-              <Grid Margin="0,12,0,0">
+              <Grid Margin="0,16,0,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="Auto" />
                   <ColumnDefinition Width="Auto" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Spacing="2">
+                <StackPanel Grid.Column="0" Spacing="5">
                   <TextBlock Classes="value" Text="{Binding InstanceCountText}" />
                   <TextBlock Classes="caption" Text="已安装" />
                 </StackPanel>
 
-                <Border Grid.Column="1" Width="1" Height="28" Margin="24,0" VerticalAlignment="Center" Classes="divider" />
+                <Border Grid.Column="1" Width="1" Height="36" Margin="24,0" VerticalAlignment="Center" Classes="divider" />
 
-                <StackPanel Grid.Column="2" Spacing="2">
+                <StackPanel Grid.Column="2" Spacing="5">
                   <TextBlock Classes="value" Text="{Binding InstanceSizeText}" />
                   <TextBlock Classes="caption" Text="总大小" />
                 </StackPanel>
               </Grid>
             </StackPanel>
 
-            <!--  最近用过的实例：窄栏里挤成一行，名字太长由 chip 自己收  -->
-            <StackPanel x:Name="recentRow" Margin="0,12,0,0" Orientation="Horizontal" Spacing="2"
-                        IsVisible="{Binding ShowRecent}">
+            <!--  最近用过的实例：窄栏里挤成一行，名字太长由 chip 自己收。
+                  可见性只由代码决定（SyncRecent）—— 写成绑定的话，绑定期会把
+                  代码算出来的 false 又覆盖回 true，留下一行孤零零的「最近」。  -->
+            <StackPanel x:Name="recentRow" Margin="0,16,0,0" Orientation="Horizontal" Spacing="2"
+                        IsVisible="False">
               <TextBlock Margin="0,0,6,0" VerticalAlignment="Center" Classes="caption" Text="最近" />
               <StackPanel x:Name="recentHost" Orientation="Horizontal" Spacing="2" />
             </StackPanel>

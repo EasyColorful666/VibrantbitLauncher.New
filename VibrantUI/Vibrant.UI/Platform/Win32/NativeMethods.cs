@@ -28,6 +28,14 @@ internal static class NativeMethods
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_PAINT = 0x000F;
     public const uint WM_CLOSE = 0x0010;
+
+    public const uint WM_SETICON = 0x0080;
+
+    /// <summary>任务栏 / Alt+Tab 用的图标。</summary>
+    public const int ICON_BIG = 1;
+
+    /// <summary>标题栏和悬停缩略图左上角那个小图标。</summary>
+    public const int ICON_SMALL = 0;
     public const uint WM_QUIT = 0x0012;
     public const uint WM_ERASEBKGND = 0x0014;
     public const uint WM_NCCALCSIZE = 0x0083;
@@ -218,10 +226,14 @@ internal static class NativeMethods
         uint dwExStyle, string lpClassName, string lpWindowName, uint dwStyle,
         int x, int y, int w, int h, IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
 
-    [DllImport("user32.dll")]
+    // 这两个**必须**是 W 版本。少了 CharSet.Unicode，P/Invoke 会去绑 DefWindowProcA，
+    // 于是系统发来的 WM_SETTEXT（lParam 是 UTF-16 指针）被按 ANSI 解析 ——
+    // 读到第一个 0 字节就停，"VibrantbitLauncher" 存进去只剩 "V"，
+    // 任务栏悬停、Alt+Tab、窗口属性里显示的都是那个单字母。
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
@@ -326,6 +338,25 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern bool SetWindowText(IntPtr hWnd, string lpString);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowTextW(IntPtr hWnd, System.Text.StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassNameW(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+    /// <summary>
+    /// 进程级的 AppUserModelID：任务栏靠它把窗口归到"哪个应用"。
+    /// 不设的话，运行时的宿主（dotnet / testhost）可能先占了分组，
+    /// 于是任务栏上显示的是一个陌生名字和一个默认图标。
+    /// </summary>
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
+    /// <summary>从 exe（或任意带图标的文件）里取大小两枚图标，任务栏和缩略图角标各取所需。</summary>
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint ExtractIconExW(string lpszFile, int nIconIndex,
+        out IntPtr phiconLarge, out IntPtr phiconSmall, uint nIcons);
 
     [DllImport("user32.dll")]
     public static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);

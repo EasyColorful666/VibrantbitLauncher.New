@@ -49,7 +49,17 @@ public abstract class WindowBackend
     /// 窗口被要求关闭时的拦截钩子。返回 true 表示"我处理了"（比如收进托盘），
     /// 后端就不销毁窗口。返回 false / 未设置才真正关闭。
     /// </summary>
+    /// <remarks>
+    /// 钩子由 <see cref="Application"/> 统一调用一次，结果写进 <see cref="CloseHandledByApp"/>；
+    /// 后端只看那个标记，不要再自己调一遍 —— 否则"收进托盘"会被执行两次。
+    /// </remarks>
     public Func<bool>? CloseIntercept { get; set; }
+
+    /// <summary>
+    /// 上层是否已经接管了这次关闭（<see cref="CloseIntercept"/> 返回了 true）。
+    /// 后端在 <c>WM_CLOSE</c> 里看到它为 true 就只把窗口藏起来，不销毁。
+    /// </summary>
+    public bool CloseHandledByApp { get; set; }
 
     /// <summary>当前平台后端能不能做系统托盘。做不到时应用层要退化成"关闭即退出"。</summary>
     public virtual bool SupportsTray => false;

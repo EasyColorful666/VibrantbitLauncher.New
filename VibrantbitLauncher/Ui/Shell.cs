@@ -310,21 +310,46 @@ public sealed class Shell
 
         var width = (int)Math.Round(App.ClientSize.Width);
         var height = (int)Math.Round(App.ClientSize.Height);
+
+        // 离屏这条路没有真窗口，有的后端这时 ClientSize 还是 0 —— 0 尺寸建不出 surface
+        // （SKSurface.Create 返回 null，接着 NRE 在几十行之后，看着像别的地方炸了）。
+        // 宽度也能用 VBL_PNG_WIDTH / VBL_PNG_HEIGHT 指定，方便单独拍窄栏。
+        if (int.TryParse(Environment.GetEnvironmentVariable("VBL_PNG_WIDTH"), out var w) && w > 200)
+            width = w;
+        else if (width < 200)
+            width = 1180;
+
+        if (int.TryParse(Environment.GetEnvironmentVariable("VBL_PNG_HEIGHT"), out var h) && h > 200)
+            height = h;
+        else if (height < 200)
+            height = 760;
+
         var pages = (Environment.GetEnvironmentVariable("VBL_PAGES") ?? "launch").Split(
             ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        foreach (var key in pages)
+        foreach (var rawKey in pages)
         {
-            if (key == "probe")
+            if (rawKey == "probe")
             {
                 RenderProbe(dir);
                 continue;
             }
 
-            if (key == "live")
+            if (rawKey == "live")
             {
                 RenderLiveDetail(dir, width, height);
                 continue;
+            }
+
+            // 下载中心可以指定分类：downloadHub@2 就是「整合包」那一档。
+            // 不带这个的话，从启动页点进整合包这条路径永远拍不到 —— 而它恰恰是
+            // 「跳错页 / 脱了壳」最容易出问题的地方。
+            var key = rawKey;
+            if (rawKey.StartsWith("downloadHub@", StringComparison.Ordinal)
+                && int.TryParse(rawKey["downloadHub@".Length..], out var category))
+            {
+                AppNavigation.PendingDownloadCategory = category;
+                key = "downloadHub";
             }
 
             ShowPage(key);
@@ -343,6 +368,13 @@ public sealed class Shell
 
 
             using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            if (surface is null)
+            {
+                // 建不出画布就是环境问题，别让它以 NRE 的形式出现在日志里。
+                Console.Error.WriteLine($"[png] {key} 建不出 {width}×{height} 的画布，跳过");
+                continue;
+            }
+
             var canvas = surface.Canvas;
             canvas.Clear(SKColors.White);
 
@@ -356,7 +388,7 @@ public sealed class Shell
 
             using var image = surface.Snapshot();
             using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-            var path = Path.Combine(dir, key + ".png");
+            var path = Path.Combine(dir, rawKey.Replace('@', '-') + ".png");
             using var file = File.Create(path);
             data.SaveTo(file);
 

@@ -395,9 +395,14 @@ public class Grid : Panel
 
     public Grid()
     {
-        // 默认一格，界面上更容易"先放东西再补行列"
-        RowDefinitions.Add(new RowDefinition());
-        ColumnDefinitions.Add(new ColumnDefinition());
+        // 这里**故意不预置**默认行列。
+        //
+        // 以前构造时补了一根 Row + 一根 Column，本意是"先放东西再补行列"，
+        // 但 C# 里手写列的写法几乎总是 `new Grid(); ColumnDefinitions.Add(...)` ——
+        // 补进来的那根悄悄留在最左边，于是 [默认*, Auto, *] 变成三列：
+        // 内容全掉进那根没人管的默认列，看起来就是"文字被挤成一列竖排"。
+        // XAML 那条路本来就会先 Clear，所以删掉它对标记没有影响；
+        // 真正没写行列的空 Grid，MeasureCore 开头会补上一根。
     }
 
     // 便捷构造：new Grid("Auto,*", "*,340")。只给行时列就是一根星号轨。

@@ -18,6 +18,19 @@ public class ListView : Element
 
     private double _flyInElapsed = -1;
 
+    /// <summary>上一次 Refresh 时的行数，用来识别"空 → 有内容"这一跳。</summary>
+    private int _lastItemCount;
+
+    /// <summary>
+    /// 飞入时每行的上移距离（px）。默认 24。
+    ///
+    /// <para>
+    /// 设成 0 就只淡入不位移 —— 常驻在页面侧边的分类栏/子导航用这个：
+    /// 那是"位置"不是"内容"，整列往上滑一下会让人以为整块在重新加载。
+    /// </para>
+    /// </summary>
+    public double FlyInOffset { get; set; } = 24;
+
     /// <summary>
     /// 列表逐项入场：进页面时行按 20ms 间隔依次落定（24px 上移淡入，250ms，最多错开 12 行）。
     /// 由 Shell 在每次进场时调 PlayFlyIn() 启动；Motion.MovementEnabled 为 false 时不播。
@@ -92,6 +105,9 @@ public class ListView : Element
     /// <summary>数据换了。不重建整个控件，只是把所有容器丢掉。</summary>
     public void Refresh()
     {
+        var wasEmpty = _lastItemCount == 0;
+        _lastItemCount = Items.Count;
+
         ResetCache();
         _offset = 0;
         _target = 0;
@@ -100,6 +116,14 @@ public class ListView : Element
         // 这里不能把 _selectionFade 归 1：设置页换分类时是「选中变了 → 回调里 Refresh 重建行」，
         // 归位会把刚起头的高亮淡入按回终态，看着还是硬切。
         UpdateLayout();
+
+        // 空 → 有内容，补一次飞入。
+        //
+        // 页面进场那一刻列表通常还是空的（版本列表、搜索结果都是异步拉回来的），
+        // 那一次入场动效根本没有行可播；数据到位后是"啪"地糊上来一整页。
+        // 追加分页（本来就有行）不重播，否则每次翻页都要晃一遍。
+        if (wasEmpty && Items.Count > 0 && !Motion.Instant)
+            PlayFlyIn();
     }
 
     private void ResetCache()
@@ -220,7 +244,7 @@ public class ListView : Element
                 // 逐项落定：每行 20ms 错开、250ms 落定，位移上限 24px（原版动效规范）。
                 var p = System.Math.Clamp((_flyInElapsed - System.Math.Min(index, 12) * 0.02) / 0.25, 0, 1);
                 var eased = 1 - System.Math.Pow(1 - p, 3);
-                y += (1 - eased) * 24;
+                y += (1 - eased) * FlyInOffset;
             }
             element.Arrange(new Rect(
                 Padding.Left,

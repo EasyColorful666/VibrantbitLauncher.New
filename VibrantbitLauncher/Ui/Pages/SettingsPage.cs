@@ -125,6 +125,10 @@ public sealed class SettingsPage : ShellPage
         _categoryList.SelectionChanged += OnCategoryChanged;
         _search.TextChanged += OnSearchChanged;
 
+        // 分类栏是常驻导航，不是内容：只淡入，不跟着往上滑。
+        // 24px 位移留给真正"换了一批东西"的列表（版本、模组、任务）。
+        _categoryList.FlyInOffset = 0;
+
         foreach (var category in _categories)
             _categoryList.Items.Add(new CategoryItem(category.Name, category.Icon));
 

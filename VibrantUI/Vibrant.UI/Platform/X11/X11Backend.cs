@@ -546,8 +546,12 @@ public sealed class X11Backend : WindowBackend
                 var data = Marshal.ReadIntPtr(evt, 56);
                 if (messageType == _wmDelete || data == _wmDelete)
                 {
+                    // 和 Win32 一样：先让上层决定要不要关，收进托盘时窗口只是藏起来。
+                    CloseHandledByApp = false;
                     RaiseCloseRequested();
-                    Close();
+
+                    if (!CloseHandledByApp)
+                        Close();
                 }
 
                 break;
