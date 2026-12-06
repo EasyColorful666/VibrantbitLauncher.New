@@ -113,7 +113,10 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "本次构建版本：$VERSION（csproj: $CS_VERSION）"
+          # 变量一律写 ${VAR} 而不是 $VAR：macOS runner 的 /bin/bash 是 3.2，
+          # 后面紧跟全角括号时它会把那个多字节字符算进变量名，
+          # 报 `VERSION<乱码>: unbound variable`（Windows/Linux 的 bash 5 不会）。
+          echo "本次构建版本：${VERSION}（csproj: ${CS_VERSION}）"
 
       # 单文件 + 框架依赖 + 载荷内嵌，形态全在 csproj 里，这里只指定 RID 与版本。
       - name: 发布 ${{ matrix.rid }}
