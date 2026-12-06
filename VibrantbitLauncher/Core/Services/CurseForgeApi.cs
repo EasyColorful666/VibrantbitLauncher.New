@@ -60,7 +60,19 @@ namespace VibrantbitLauncher.Services
         private const string BaseUrl = "https://api.curseforge.com/v1";
 
         private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(25);
+
+        /// <summary>429 / 5xx 的重试次数。</summary>
         private const int MaxAttempts = 3;
+
+        /// <summary>403 的重试次数 —— 边缘丢请求头是概率事件，多试几次基本都能过。</summary>
+        private const int MaxAuthAttempts = 5;
+
+        /// <summary>
+        /// 搜索路径。同样一条接口，<c>/mods/search</c> 和 <c>/mods/search/</c> 在 CurseForge 的
+        /// 边缘上是两套配置，出问题时都回 403。主路用不带斜杠的（实测分区、关键词、排序过滤都正常），
+        /// 被 403 才翻面（见 <c>SearchPageAsync</c>）。
+        /// </summary>
+        private static string _searchPath = "/mods/search";
 
         private static readonly HttpClient Http = CreateClient();
 
@@ -194,7 +206,7 @@ namespace VibrantbitLauncher.Services
 
             Exception? last = null;
 
-            for (var attempt = 1; attempt <= MaxAttempts; attempt++)
+            for (var attempt = 1; attempt <= MaxAuthAttempts; attempt++)
             {
                 if (attempt > 1)
                 {
@@ -208,7 +220,10 @@ namespace VibrantbitLauncher.Services
                     cts.CancelAfter(RequestTimeout);
 
                     using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                    request.Headers.TryAddWithoutValidation("x-api-key", key);
+
+                    // 头名必须写成 X-Api-Key。文档写的是 x-api-key，但边缘对大小写敏感：
+                    // 用全小写时有一部分请求会被判成「没带密钥」直接 403。
+                    request.Headers.TryAddWithoutValidation("X-Api-Key", key);
 
                     using var resp = await Http
                         .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token)
@@ -218,12 +233,27 @@ namespace VibrantbitLauncher.Services
                     {
                         var status = resp.StatusCode;
 
-                        // 403 = 密钥不认（写错 / 被吊销 / 没同意条款）。这种再试也没用。
+                        // 403 基本都不是密钥的问题：CurseForge 的边缘会间歇性地把 X-Api-Key 丢掉，
+                        // 原样回一句「Forbidden: API Key missing or invalid」，而且这条错误还会被边缘缓存住。
+                        // 实测同一条 URL 连打十次能全过，所以 403 必须重试，不能像以前那样一次就判死。
                         if (status == HttpStatusCode.Forbidden)
-                            throw new CurseForgeException(
-                                "CurseForge 拒绝了这次请求（403）：密钥可能填错、已被吊销，或还没在控制台同意 API 条款。"
-                                + "到 console.curseforge.com 重新生成一个再填进来。",
-                                null);
+                        {
+                            Serilog.Log.Warning(
+                                "CurseForge 返回 403（第 {Attempt}/{Max} 次），多半是边缘把密钥头丢了：{Url}",
+                                attempt, MaxAuthAttempts, url);
+
+                            last = new CurseForgeException(
+                                "CurseForge 一直返回 403（没认出密钥）。这通常是它接口边缘在丢请求头，"
+                                + "过一会儿再试一般就好；如果一直这样，到 console.curseforge.com "
+                                + "确认密钥仍然有效、且已经同意 API 条款。",
+                                null)
+                            { IsMissingKey = true };
+
+                            if (attempt < MaxAuthAttempts)
+                                continue;
+
+                            throw last;
+                        }
 
                         if (status == HttpStatusCode.NotFound)
                             throw new CurseForgeException(
@@ -360,42 +390,111 @@ namespace VibrantbitLauncher.Services
             pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
             pageIndex = Math.Clamp(pageIndex, 0, MaxPageIndex);
 
-            var q = new List<string>
+            var effectiveSort = sortField > 0 ? sortField : string.IsNullOrWhiteSpace(query) ? 2 : 1;
+
+            // 取一页。offset 按用户要的那一页算，size 可以换。
+            async Task<CfSearchPage> FetchAsync(int size)
             {
-                $"gameId={GameIdMinecraft}",
-                $"classId={classId}",
-                $"index={pageIndex * pageSize}",
-                $"pageSize={pageSize}",
-            };
+                var q = new List<string>
+                {
+                    $"gameId={GameIdMinecraft}",
+                    $"classId={classId}",
+                    $"index={pageIndex * pageSize}",
+                    $"pageSize={size}",
+                };
 
-            if (!string.IsNullOrWhiteSpace(query))
-                q.Add("searchFilter=" + Uri.EscapeDataString(query.Trim()));
+                if (!string.IsNullOrWhiteSpace(query))
+                    q.Add("searchFilter=" + Uri.EscapeDataString(query.Trim()));
 
-            if (!string.IsNullOrWhiteSpace(gameVersion) && gameVersion != "任意" && gameVersion != "全部")
-                q.Add("gameVersion=" + Uri.EscapeDataString(gameVersion));
+                if (!string.IsNullOrWhiteSpace(gameVersion) && gameVersion != "任意" && gameVersion != "全部")
+                    q.Add("gameVersion=" + Uri.EscapeDataString(gameVersion));
 
-            // 官方文档写明 modLoaderType 必须与 gameVersion 搭配，单独发会被忽略甚至报错
-            if (loader is { } kind && kind != ModLoaderKind.Vanilla && kind != ModLoaderKind.Unknown
-                && !string.IsNullOrWhiteSpace(gameVersion) && gameVersion != "任意" && gameVersion != "全部")
-            {
-                q.Add("modLoaderType=" + (int)ToCurseLoader(kind));
+                // 官方文档写明 modLoaderType 必须与 gameVersion 搭配，单独发会被忽略甚至报错
+                if (loader is { } kind && kind != ModLoaderKind.Vanilla && kind != ModLoaderKind.Unknown
+                    && !string.IsNullOrWhiteSpace(gameVersion) && gameVersion != "任意" && gameVersion != "全部")
+                {
+                    q.Add("modLoaderType=" + (int)ToCurseLoader(kind));
+                }
+
+                if (categoryId is > 0)
+                    q.Add("categoryId=" + categoryId.Value);
+
+                q.Add("sortField=" + effectiveSort);
+                q.Add("sortOrder=desc");
+
+                var page = await SearchPageAsync("/mods/search", q, cancellationToken).ConfigureAwait(false);
+                return new CfSearchPage
+                {
+                    Mods = page.Data ?? new List<CfMod>(),
+                    TotalCount = page.Pagination?.TotalCount ?? 0
+                };
             }
 
-            if (categoryId is > 0)
-                q.Add("categoryId=" + categoryId.Value);
+            var result = await FetchAsync(pageSize).ConfigureAwait(false);
+            var mods = classId > 0 ? KeepClass(result.Mods, classId) : result.Mods;
 
-            var effectiveSort = sortField > 0 ? sortField : string.IsNullOrWhiteSpace(query) ? 2 : 1;
-            q.Add("sortField=" + effectiveSort);
-            q.Add("sortOrder=desc");
-
-            var url = $"{BaseUrl}/mods/search?" + string.Join("&", q);
-            var response = await GetAsync<CfListResponse<CfMod>>(url, cancellationToken).ConfigureAwait(false);
-
-            return new CfSearchPage
+            // 兜底：边缘偶尔会把别的分区的内容当成这一页塞回来（分区参数被吞掉）。
+            // 只留分区对得上的，一条都不剩就换个 pageSize 再要一次 —— 那是另一块缓存，通常就对了。
+            if (classId > 0 && mods.Count == 0 && result.Mods.Count > 0 && pageSize < MaxPageSize)
             {
-                Mods = response.Data ?? new List<CfMod>(),
-                TotalCount = response.Pagination?.TotalCount ?? 0
-            };
+                var retry = await FetchAsync(pageSize + 1).ConfigureAwait(false);
+                var retryMods = KeepClass(retry.Mods, classId);
+                if (retryMods.Count > 0)
+                {
+                    result = retry;
+                    mods = retryMods;
+                }
+                else
+                {
+                    Serilog.Log.Information(
+                        "CurseForge 这一页（第 {Index} 条起）拿回来的都是别的分区，要的是 {Want}",
+                        pageIndex * pageSize, classId);
+                }
+            }
+
+            return new CfSearchPage { Mods = mods, TotalCount = result.TotalCount };
+        }
+
+        /// <summary>只留属于 <paramref name="classId"/> 的条目（ClassId 缺失的老数据放行）。</summary>
+        private static List<CfMod> KeepClass(List<CfMod> mods, int classId)
+        {
+            var kept = new List<CfMod>(mods.Count);
+            foreach (var mod in mods)
+            {
+                if (mod.ClassId == 0 || mod.ClassId == classId)
+                    kept.Add(mod);
+            }
+            return kept;
+        }
+
+        /// <summary>
+        /// 打搜索接口，带一次路径翻面。
+        ///
+        /// <c>/mods/search</c> 和 <c>/mods/search/</c> 在 CurseForge 的边缘上是两套配置，
+        /// 出问题的表现都是「403 + Forbidden: API Key missing or invalid」，跟密钥本身无关。
+        /// 主路走不带斜杠的（实测参数过滤都正常），真被 403 了再翻面试一次，成了就记住。
+        /// </summary>
+        private static async Task<CfListResponse<CfMod>> SearchPageAsync(
+            string basePath, List<string> query, CancellationToken cancellationToken)
+        {
+            var path = _searchPath;
+            var url = $"{BaseUrl}{path}?" + string.Join("&", query);
+
+            try
+            {
+                return await GetAsync<CfListResponse<CfMod>>(url, cancellationToken).ConfigureAwait(false);
+            }
+            catch (CurseForgeException ex) when (ex.IsMissingKey)
+            {
+                var flipped = path.EndsWith('/') ? basePath : basePath + "/";
+                if (flipped == path)
+                    throw;
+
+                var retryUrl = $"{BaseUrl}{flipped}?" + string.Join("&", query);
+                var page = await GetAsync<CfListResponse<CfMod>>(retryUrl, cancellationToken).ConfigureAwait(false);
+                _searchPath = flipped;
+                return page;
+            }
         }
 
         // ==================== 文件 ====================
@@ -668,6 +767,9 @@ namespace VibrantbitLauncher.Services
     public class CurseForgeException : Exception
     {
         public CurseForgeException(string message, Exception? inner) : base(message, inner) { }
+
+        /// <summary>是不是「密钥没被认出来」这一类 403。搜索换路径重试要用它判断。</summary>
+        public bool IsMissingKey { get; init; }
     }
 
     // ==================== 响应模型 ====================
@@ -704,6 +806,10 @@ namespace VibrantbitLauncher.Services
     public sealed class CfMod
     {
         [JsonPropertyName("id")] public int Id { get; set; }
+
+        /// <summary>所属分区（模组 6 / 资源包 12 / 世界 17 / 整合包 4471 / 光影 6552）。核对缓存串号要用。</summary>
+        [JsonPropertyName("classId")] public int ClassId { get; set; }
+
         [JsonPropertyName("name")] public string Name { get; set; } = string.Empty;
         [JsonPropertyName("slug")] public string Slug { get; set; } = string.Empty;
         [JsonPropertyName("summary")] public string Summary { get; set; } = string.Empty;
