@@ -33,7 +33,7 @@
   </PageHeader>
 
   <!--  ==================== 主体：左列表 + 右舞台  ====================  -->
-  <Grid x:Name="contentRoot" Grid.Row="2" MaxWidth="1440" HorizontalAlignment="Left">
+  <Grid x:Name="contentRoot" Grid.Row="2" MaxWidth="1440" HorizontalAlignment="Left" ColumnSpacing="28">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
@@ -42,6 +42,10 @@
       <ColumnDefinition Width="*" />
       <ColumnDefinition Width="340" />
     </Grid.ColumnDefinitions>
+
+    <!--  两栏之间必须留缝：左栏最右那张卡（空状态下是「用配装码」磁贴）
+          原本和右栏卡片是贴着的，两块白底叠成一大片，分不清谁是谁。
+          28 和账户页、设置页的左右两栏一致（见上方 ColumnSpacing）。  -->
 
     <!--  ── 左栏标题：全部实例 + 添加 ▾ ──  -->
     <Grid x:Name="listHeader" Grid.Row="0" Grid.Column="0" Margin="2,0,0,10">

@@ -16,7 +16,8 @@
       <ColumnDefinition Width="196" />
       <ColumnDefinition Width="*" />
     </Grid.ColumnDefinitions>
-    <Grid.ColumnSpacing>0</Grid.ColumnSpacing>
+
+    <!--  分类栏和内容区之间不留缝：分类栏不是卡片，是一条轨道色，贴着内容反而更像一回事。  -->
 
     <!--
         分类栏是"位置"不是"操作"：不装卡片框，只给一条轨道色，

@@ -9,12 +9,13 @@
   <PageHeader Grid.Row="0" Title="账户"
               Subtitle="管理启动游戏时使用的身份：微软正版、外置验证服务器，或一个离线名字" />
 
-  <Grid Grid.Row="1">
+  <!--  栏距只在属性写法下生效：写成 <Grid.ColumnSpacing> 子元素会被解析器忽略，
+        这一页之前就是这么写的，所以左右两栏一直是贴着的。  -->
+  <Grid Grid.Row="1" ColumnSpacing="28">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="*" />
       <ColumnDefinition Width="308" />
     </Grid.ColumnDefinitions>
-    <Grid.ColumnSpacing>28</Grid.ColumnSpacing>
 
     <!--  ==================== 左：当前身份 + 账户列表  ====================  -->
     <Grid Grid.Column="0">
