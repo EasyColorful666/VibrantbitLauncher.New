@@ -1,0 +1,373 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <!--
+      ============================================================================
+      多人联机 · 四段式
+      ============================================================================
+
+          ① 联机服务     装核心 / 起停 / 中继节点 / 状态
+          ② 选择身份     房主（发码）还是房客（填码），两套文案不共用
+          ③ 局域网联机模组 原版「对局域网开放」强制正版验证，必须装 mcwifipnp
+          ④ 网络成员     同一联机码下的所有设备，三秒一刷
+
+      版式照原版 MultiplayerPage.axaml 直译：页头 + 一列 880 宽的卡片，
+      不铺满 —— 长文案在超宽窗口里一行排到底会读不动。
+  -->
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+
+  <PageHeader Grid.Row="0" Title="多人联机"
+              Subtitle="房主在游戏里「对局域网开放」，房客用虚拟 IP 直连。" />
+
+  <ScrollViewer Grid.Row="1" Margin="0,16,0,0" ShowScrollBar="True">
+    <StackPanel MaxWidth="880" HorizontalAlignment="Left">
+
+      <!--  ==================== ① 联机服务  ====================  -->
+      <Border Classes="card" Padding="18">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="联机服务" />
+          <TextBlock Margin="0,6,0,0" Classes="caption" Wrap="Wrap"
+                     Text="不勾兼容模式时走本项目自己的直连服务器，房主与房客填同一个地址才碰得到一起；主节点不可达时会自动改用同批公共节点。填 https:// 开头的接口地址时，启动前会先访问它换取当前真正的服务器地址。" />
+
+          <!--  缺少核心时的引导  -->
+          <Border Margin="0,14,0,0" Padding="12,10" Classes="warn-soft"
+                  IsVisible="{Binding IsCoreMissing}">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <StackPanel Grid.Column="0" Orientation="Horizontal">
+                <IconView VerticalAlignment="Center" Size="16" Classes="warning"
+                          IconData="M12 4 L22 20 H2 Z M12 10 V14 M12 17 V17.5" />
+                <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Classes="body" Wrap="Wrap"
+                           Text="没有找到 EasyTier 核心程序，需要先下载一次（约 10 MB）。" />
+              </StackPanel>
+
+              <Button Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Classes="accent"
+                      Text="下载核心" IconData="M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4 19 H20"
+                      Click="OnDownloadCore" />
+            </Grid>
+          </Border>
+
+          <!--  缺少管理员权限时的提示  -->
+          <Border Margin="0,14,0,0" Padding="12,10" Classes="warn-soft"
+                  IsVisible="{Binding NeedsElevation}">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <StackPanel Grid.Column="0" Orientation="Horizontal">
+                <IconView VerticalAlignment="Center" Size="16" Classes="warning"
+                          IconData="M12 4 A4 4 0 1 1 11.99 4 M4 20 C4 16.4 7.6 14 12 14 S20 16.4 20 20" />
+                <TextBlock Margin="8,0,0,0" VerticalAlignment="Center" Classes="body" Wrap="Wrap"
+                           Text="当前未以管理员身份运行。EasyTier 需要管理员权限创建虚拟网卡，否则无法拿到虚拟 IP。" />
+              </StackPanel>
+
+              <Button Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Classes="accent"
+                      Text="以管理员身份重启" Click="OnRestartElevated" />
+            </Grid>
+          </Border>
+
+          <!--  中继 + 起停  -->
+          <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                       Text="中继服务器" />
+
+            <TextBox x:Name="RelayBox" Grid.Column="1" VerticalAlignment="Center"
+                     IsEnabled="{Binding CanEditRelay}"
+                     PlaceholderText="tcp://easytier.weiai.org.cn:11010" />
+
+            <Button Grid.Column="2" MinWidth="112" Margin="12,0,0,0" VerticalAlignment="Center" Classes="accent"
+                    Text="启动服务" IconData="M8 5 L19 12 L8 19 Z"
+                    IsEnabled="{Binding CanStartService}" Click="OnStart" />
+
+            <Button Grid.Column="3" MinWidth="112" Margin="8,0,0,0" VerticalAlignment="Center"
+                    Text="停止服务" IconData="M7 7 H17 V17 H7 Z"
+                    IsEnabled="{Binding CanStopService}" Click="OnStop" />
+          </Grid>
+
+          <!--
+              陶瓦联机兼容模式：勾上就换用陶瓦的节点池。
+              联机码本来就是同一套算法，节点对上之后用陶瓦客户端的玩家才进得来；
+              不勾则走本项目自己的节点，两边都是本启动器时更快，也不受第三方接口影响。
+          -->
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <CheckBox x:Name="TerracottaCheck" Grid.Column="0" Margin="0,1,0,0" VerticalAlignment="Top"
+                      IsEnabled="{Binding CanEditKey}" />
+
+            <StackPanel Grid.Column="1" Margin="10,0,0,0" Spacing="2">
+              <TextBlock Classes="body" Text="陶瓦联机兼容模式" />
+              <TextBlock Classes="caption" Wrap="Wrap"
+                         Text="勾选后改用陶瓦联机的服务器，可以和用陶瓦客户端的玩家进同一张网；不勾则用本项目自己的服务器。" />
+            </StackPanel>
+          </Grid>
+
+          <!--  接口解析出来的真实服务器地址（连不上时先看这一行）  -->
+          <TextBlock Margin="0,8,0,0" Classes="caption" Wrap="Wrap"
+                     IsVisible="{Binding HasRelayEndpointText}" Text="{Binding RelayEndpointText}" />
+
+          <!--  状态行  -->
+          <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="statusDot" Grid.Column="0" Width="10" Height="10" CornerRadius="999"
+                    VerticalAlignment="Center" />
+
+            <TextBlock Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center" Classes="body"
+                       Ellipsis="True" Text="{Binding StatusText}" />
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" IsVisible="{Binding HasLocalIp}">
+              <TextBlock VerticalAlignment="Center" Classes="body" Text="{Binding LocalVirtualIpText}" />
+              <Button Margin="8,0,0,0" VerticalAlignment="Center" IconData="M9 9 H19 V19 H9 Z M5 15 H4 V4 H15 V5"
+                      ToolTip="复制我的虚拟 IP" Click="OnCopyLocalIp" />
+            </StackPanel>
+          </Grid>
+
+          <!--  房间自动上架：只说结果，不讲端口转发机制  -->
+          <TextBlock Margin="0,10,0,0" Classes="caption" Wrap="Wrap"
+                     IsVisible="{Binding HasLanRoomHint}" Text="{Binding LanRoomHint}" />
+
+          <!--  退出后是否保留联机内核  -->
+          <Grid Margin="0,16,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Spacing="2">
+              <TextBlock x:Name="keepAliveText" Classes="body" Text="退出启动器后联机继续运行" />
+              <TextBlock Classes="caption" Wrap="Wrap"
+                         Text="关掉后，退出启动器就等于断开虚拟网络，房客会全部掉线。" />
+            </StackPanel>
+
+            <ToggleSwitch x:Name="keepAliveSwitch" Grid.Column="1" Margin="12,0,0,0"
+                          VerticalAlignment="Center" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!--  ==================== ② 身份与联机码  ====================  -->
+      <Border Classes="card" Padding="18" Margin="0,12,0,0">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="选择身份" />
+
+          <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
+            <RadioButton x:Name="hostRadio" Text="我要当房主" GroupName="MultiplayerMode"
+                         IsEnabled="{Binding CanSwitchRole}"
+                         ToolTip="联机服务运行期间不能切换身份，先点「停止服务」" />
+            <RadioButton x:Name="guestRadio" Text="我要当房客" GroupName="MultiplayerMode" Margin="24,0,0,0"
+                         IsEnabled="{Binding CanSwitchRole}"
+                         ToolTip="联机服务运行期间不能切换身份，先点「停止服务」" />
+          </StackPanel>
+
+          <!--  房主  -->
+          <StackPanel x:Name="hostPanel" Spacing="0" IsVisible="{Binding IsHostMode}">
+            <TextBlock Margin="0,16,0,0" Classes="caption" Wrap="Wrap"
+                       Text="联机码里存着这个房间的虚拟网络名和密码。把「联机码 + 你的虚拟 IP」一起发给好友，他们填进来就能进同一个网络。这串码与陶瓦联机的码通用，两边互相都认。" />
+
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                         Text="联机码" />
+
+              <TextBox x:Name="HostKeyBox" Grid.Column="1" VerticalAlignment="Center"
+                       IsEnabled="{Binding CanEditKey}"
+                       PlaceholderText="自动生成，比如 U/ABCD-EFGH-JKLM-NPQR" />
+
+              <Button Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
+                      Text="重新生成" IsEnabled="{Binding CanRegenerateKey}" Click="OnRegenerateKey" />
+
+              <Button Grid.Column="3" Margin="8,0,0,0" VerticalAlignment="Center" Classes="accent"
+                      Text="复制联机码" Click="OnCopyKey" />
+            </Grid>
+
+            <TextBlock Margin="0,14,0,0" Classes="secondary" Wrap="Wrap"
+                       Text="启动服务后，进游戏按 Esc → 对局域网开放，好友就能通过虚拟 IP 连进你的世界。" />
+          </StackPanel>
+
+          <!--  房客  -->
+          <StackPanel x:Name="guestPanel" Spacing="0" IsVisible="{Binding IsHostMode, Converter=Not}">
+            <TextBlock Margin="0,16,0,0" Classes="caption" Wrap="Wrap"
+                       Text="把房主给你的联机码填进来（整句粘过来也行，会自动认出 U/ 开头的那一段），启动服务后你们就处在同一个虚拟局域网里。" />
+
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                         Text="联机码" />
+
+              <TextBox x:Name="GuestKeyBox" Grid.Column="1" VerticalAlignment="Center"
+                       IsEnabled="{Binding CanEditKey}" PlaceholderText="粘贴房主给你的联机码" />
+
+              <Button Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
+                      Text="粘贴" IsEnabled="{Binding CanEditKey}" Click="OnPasteKey" />
+            </Grid>
+
+            <!--  房主已出现时，直接把连接地址摆出来  -->
+            <Border Margin="0,14,0,0" Padding="12,10" Classes="success-soft"
+                    IsVisible="{Binding HasRemotePeer}">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Spacing="4">
+                  <TextBlock Classes="body" Wrap="Wrap" Text="{Binding RemotePeerText}" />
+                  <TextBlock Classes="caption" Wrap="Wrap"
+                             Text="在游戏里进入「多人游戏 → 直接连接」，把这个地址粘进去即可。" />
+                </StackPanel>
+
+                <Button Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Classes="accent"
+                        Text="复制地址" Click="OnCopyRemoteIp" />
+              </Grid>
+            </Border>
+
+            <TextBlock Margin="0,14,0,0" Classes="secondary" Wrap="Wrap"
+                       Text="如果列表里还没看到房主，多等十几秒；组网完成后「网络成员」里就会出现对方的虚拟 IP。" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!--  ==================== ③ 局域网联机模组  ====================  -->
+      <Border Classes="card" Padding="18" Margin="0,12,0,0">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="局域网联机模组" />
+          <TextBlock Margin="0,6,0,0" Classes="caption" Wrap="Wrap"
+                     Text="原版「对局域网开放」会强制正版验证，离线账户会被直接踢掉 —— 这也是组网成功后仍然连不进来的原因。这里装的是 LAN World Plug-n-Play（mcwifipnp）：它给开房界面加上「正版验证」三档开关、端口修改和 UPnP 映射，Fabric / Quilt / Forge / NeoForge 都支持。" />
+
+          <!--  一个实例都没有时的引导  -->
+          <Border Margin="0,14,0,0" Padding="12,10" Classes="warn-soft"
+                  IsVisible="{Binding HasNoInstances}">
+            <TextBlock Classes="body" Wrap="Wrap"
+                       Text="还没有安装任何 Minecraft 实例，请先在「下载」页装一个带加载器的版本（Fabric / Forge / NeoForge）。" />
+          </Border>
+
+          <!--  实例选择 + 一键安装  -->
+          <Grid Margin="0,14,0,0" IsVisible="{Binding HasInstances}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                       Text="目标实例" />
+
+            <ComboBox x:Name="InstanceCombo" Grid.Column="1" VerticalAlignment="Center"
+                      Placeholder="选择要联机的实例" />
+
+            <Button Grid.Column="2" MinWidth="118" Margin="12,0,0,0" VerticalAlignment="Center" Classes="accent"
+                    IconData="M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4 19 H20"
+                    Text="{Binding LanModButtonText}"
+                    IsEnabled="{Binding CanInstallLanMod}" Click="OnInstallLanMod" />
+          </Grid>
+
+          <!--  状态行  -->
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="lanModDot" Grid.Column="0" Width="10" Height="10" CornerRadius="999"
+                    VerticalAlignment="Center" />
+
+            <TextBlock Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Classes="body" Wrap="Wrap"
+                       Text="{Binding LanModStatusText}" />
+          </Grid>
+
+          <TextBlock Margin="0,8,0,0" Classes="caption" Wrap="Wrap" Text="{Binding LanModDetailText}" />
+
+          <!--  装完之后的用法说明（这个模组改的是开房界面，必须讲清怎么点）  -->
+          <Border Margin="0,12,0,0" Padding="12,10" Classes="success-soft"
+                  IsVisible="{Binding HasLanModGuide}">
+            <StackPanel Spacing="0">
+              <TextBlock Classes="body" Bold="True" Text="怎么用" />
+              <TextBlock Margin="0,6,0,0" Classes="body" Wrap="Wrap" Text="{Binding LanModGuide}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Border>
+
+      <!--  ==================== ④ 网络成员  ====================  -->
+      <Border Classes="card" Padding="18" Margin="0,12,0,0">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="网络成员" />
+          <TextBlock Margin="0,6,0,0" Classes="caption" Wrap="Wrap"
+                     Text="同一个联机码下的所有设备。每三秒自动刷新一次。" />
+
+          <TextBlock Margin="0,12,0,0" Classes="secondary" Wrap="Wrap"
+                     IsVisible="{Binding HasNoPeers}"
+                     Text="还没读到的成员信息。启动服务并完成组网后，这里会列出本机和好友的虚拟 IP。" />
+
+          <ListView x:Name="peerList" Margin="0,12,0,0" ItemHeight="42" Spacing="6" Padding="0"
+                    ShowScrollBar="False">
+            <ListView.ItemTemplate>
+              <DataTemplate>
+                <Border Classes="sunken" Padding="12,8">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                               Ellipsis="True" Text="{Binding NameText}" />
+                    <TextBlock Grid.Column="1" MinWidth="120" Margin="0,0,12,0" VerticalAlignment="Center"
+                               Classes="body" Text="{Binding IpText}" />
+                    <TextBlock Grid.Column="2" MinWidth="80" Margin="0,0,12,0" VerticalAlignment="Center"
+                               Classes="caption" Text="{Binding LinkText}" />
+                    <TextBlock Grid.Column="3" MinWidth="64" Margin="0,0,12,0" VerticalAlignment="Center"
+                               Classes="caption" Text="{Binding LatencyText}" />
+                    <Button Grid.Column="4" VerticalAlignment="Center" Text="复制 IP" Click="OnCopyPeerIp" />
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ListView.ItemTemplate>
+          </ListView>
+        </StackPanel>
+      </Border>
+
+      <TextBlock Margin="0,14,0,8" Classes="caption" Wrap="Wrap"
+                 Text="提示：房主和房客都点「启动服务」后，双方各拿到一个 10 开头的虚拟 IP；房主在游戏里开放局域网，房客用房主的虚拟 IP 直连即可。若连不上，先确认防火墙没有拦截 EasyTier。" />
+    </StackPanel>
+  </ScrollViewer>
+</Grid>

@@ -1,0 +1,12 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <ScrollViewer>
+    <StackPanel Spacing="12" MaxWidth="720" HorizontalAlignment="Left">
+      <TextBlock x:Name="newsTitle" Classes="display" Text="新闻" Wrap="Wrap" />
+      <TextBlock x:Name="newsMeta" Classes="caption" Text="" />
+      <Border Classes="hr" />
+      <TextBlock x:Name="newsBody" Classes="body" Wrap="Wrap" Text="" />
+    </StackPanel>
+  </ScrollViewer>
+</Grid>

@@ -1,0 +1,189 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+
+  <PageHeader Grid.Row="0" Title="账户"
+              Subtitle="管理启动游戏时使用的身份：微软正版、外置验证服务器，或一个离线名字" />
+
+  <Grid Grid.Row="1">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="308" />
+    </Grid.ColumnDefinitions>
+    <Grid.ColumnSpacing>28</Grid.ColumnSpacing>
+
+    <!--  ==================== 左：当前身份 + 账户列表  ====================  -->
+    <Grid Grid.Column="0">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+
+      <!--  当前身份：大卡，一眼看清"现在是谁"  -->
+      <Border Grid.Row="0" Classes="hero" Margin="0,0,0,16" Padding="20,18">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <Border Grid.Column="0" Width="72" Height="72" CornerRadius="999" BorderThickness="2"
+                  VerticalAlignment="Center">
+            <Image x:Name="heroAvatar" Width="68" Height="68" CornerRadius="999" Stretch="UniformToFill"
+                   SourcePath="{Binding SelectedSkinPath}" />
+          </Border>
+
+          <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center" Spacing="4">
+            <TextBlock Classes="eyebrow" Text="当前身份" />
+            <TextBlock x:Name="heroName" Classes="title" Text="{Binding SelectedAccountName}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Border Classes="chip" IsVisible="{Binding HasCurrentUser}">
+                <TextBlock Classes="caption" Text="{Binding SelectedAccountType}" />
+              </Border>
+              <TextBlock Classes="caption" Text="{Binding AccountCountText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </StackPanel>
+
+          <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="8">
+            <Button Text="更换皮肤" Classes="subtle" Click="OnSkinOfCurrent" IsVisible="{Binding HasCurrentUser}" />
+            <CheckBox x:Name="AutoLoginCheck" Text="自动登录" FontSize="12" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!--  账户列表：一卡多行的反面 —— 每行一张小卡，因为每行都带三个操作  -->
+      <Grid Grid.Row="1">
+        <ListView x:Name="UserList" ItemHeight="80" Spacing="8" ShowScrollBar="True" Padding="0">
+          <ListView.ItemTemplate>
+            <DataTemplate>
+              <Border Classes="card" Padding="14,12">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+
+                  <Border Grid.Column="0" Width="40" Height="40" Classes="sunken" CornerRadius="8"
+                          VerticalAlignment="Center">
+                    <Image SourcePath="{Binding ImagePath}" Stretch="Uniform" />
+                  </Border>
+
+                  <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Classes="body" Bold="True" Text="{Binding Name}" />
+                    <TextBlock Classes="caption" Text="{Binding TypeDisplay}" />
+                  </StackPanel>
+
+                  <TextBlock Grid.Column="2" Text="当前" Classes="accent" VerticalAlignment="Center"
+                             Margin="0,0,10,0" IsVisible="{Binding IsSelected}" />
+
+                  <Button Grid.Column="3" Text="切换" Classes="subtle" Padding="12,6" Margin="0,0,6,0"
+                          Click="OnUseUser" IsVisible="{Binding IsSelected, Converter=Not}" />
+                  <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6">
+                    <Button Text="换肤" Classes="subtle" Padding="12,6" Click="OnSkin" />
+                    <Button Text="删除" Classes="danger" Padding="12,6" Click="OnDeleteUser" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ListView.ItemTemplate>
+        </ListView>
+
+        <TextBlock x:Name="EmptyHint" Text="还没有账户，从右边挑一种登录方式开始"
+                   Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   IsVisible="False" />
+      </Grid>
+    </Grid>
+
+    <!--  ==================== 右：添加身份  ====================
+          Border 只吃一个子元素（多写的会被丢掉），所以整块内容必须收在一个 StackPanel 里。
+    -->
+    <Border Grid.Column="1" Classes="group" Padding="18,16" VerticalAlignment="Top">
+      <StackPanel Spacing="0">
+        <TextBlock Classes="sectionTitle" Text="添加身份" />
+        <TextBlock Margin="0,4,0,0" Classes="caption" Text="选一种登录方式，加进来的账户会出现在左边。" />
+
+        <StackPanel Margin="0,14,0,0" Spacing="4">
+        <!--  微软正版  -->
+        <Button Classes="subtle" Click="OnMicrosoft" Padding="12,14" MinHeight="64">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Width="32" Height="32" Classes="sunken" CornerRadius="8">
+              <IconView IconData="M12 4 A4 4 0 1 1 11.99 4 M4 20 C4 16.4 7.6 14 12 14 S20 16.4 20 20"
+                        Size="16" />
+            </Border>
+
+            <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+              <TextBlock Classes="body" Bold="True" Text="微软账户" />
+              <TextBlock Classes="caption" Text="用正版账号登录，支持换肤" />
+            </StackPanel>
+
+            <IconView Grid.Column="2" IconData="M9 5 L16 12 L9 19" Size="14" VerticalAlignment="Center" />
+          </Grid>
+        </Button>
+
+        <!--  外置登录  -->
+        <Button Classes="subtle" Click="OnYggdrasil" Padding="12,14" MinHeight="64">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Width="32" Height="32" Classes="sunken" CornerRadius="8">
+              <IconView IconData="M12 3 A9 9 0 1 1 11.99 3 M3.5 12 H20.5 M12 3 C8 7 8 17 12 21 C16 17 16 7 12 3"
+                        Size="16" />
+            </Border>
+
+            <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+              <TextBlock Classes="body" Bold="True" Text="外置登录" />
+              <TextBlock Classes="caption" Text="自建验证服务器（LittleSkin 等）" />
+            </StackPanel>
+
+            <IconView Grid.Column="2" IconData="M9 5 L16 12 L9 19" Size="14" VerticalAlignment="Center" />
+          </Grid>
+        </Button>
+
+        <!--  离线登录  -->
+        <Button Classes="subtle" Click="OnOffline" Padding="12,14" MinHeight="64">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Width="32" Height="32" Classes="sunken" CornerRadius="8">
+              <IconView IconData="M8 11 V8 A4 4 0 0 1 16 8 V11 M5 11 H19 V20 H5 Z" Size="16" />
+            </Border>
+
+            <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Spacing="2">
+              <TextBlock Classes="body" Bold="True" Text="离线账户" />
+              <TextBlock Classes="caption" Text="随便起个名字，不需要密码" />
+            </StackPanel>
+
+            <IconView Grid.Column="2" IconData="M9 5 L16 12 L9 19" Size="14" VerticalAlignment="Center" />
+          </Grid>
+        </Button>
+        </StackPanel>
+
+        <Border Margin="0,14,0,0" Classes="hr" />
+        <TextBlock Classes="caption" Margin="0,12,0,0" Wrap="Wrap"
+                   Text="离线账户进不了正版服务器。正版验证服请在「外置登录」里填自己的服务器地址。" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</Grid>

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    构建期小工具：把「托管依赖 + 原生库 + 资源」打成一个 Brotli 压缩载荷。
+    它不是应用的一部分（不被引用、不进发布），只由 VibrantbitLauncher.csproj 的
+    BuildPayload 目标在编译前调一次。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>PayloadPacker</AssemblyName>
+    <RootNamespace>PayloadPacker</RootNamespace>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+</Project>

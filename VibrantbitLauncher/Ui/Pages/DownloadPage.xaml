@@ -1,0 +1,84 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Margin="0,16,0,8">
+
+  <!--  ==================== 搜索行  ====================
+        搜索由按钮 / 回车触发，不做输入即搜 —— 版本清单 900+ 条，
+        边打边筛会让列表在打字过程中反复重建，既抖又看不清结果。
+  -->
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+
+  <Grid Grid.Row="0" Margin="0,0,0,12">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
+
+    <TextBox x:Name="searchBox" Grid.Column="0" Height="36"
+             PlaceholderText="搜索游戏版本，输完按回车或点「搜索」" />
+
+    <Button Grid.Column="1" Margin="8,0,0,0" Height="36" Classes="primary"
+            IconData="M10.5 4 A6.5 6.5 0 1 1 10.49 4 M15.5 15.5 L20 20" Text="搜索" Click="OnSearchClick" />
+
+    <TextBlock x:Name="countText" Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
+               Classes="caption" Text="共 0 个版本" />
+  </Grid>
+
+  <!--
+      版本类型筛选：勾选才显示，不勾选整类隐藏。
+      默认只勾「正式版」—— 打开就是玩家最常装的那批，想看快照自己点一下。
+  -->
+  <StackPanel Grid.Row="1" Margin="0,0,0,12" Orientation="Horizontal" Spacing="8">
+    <CheckBox x:Name="chipRelease" Chip="True" Text="正式版" />
+    <CheckBox x:Name="chipSnapshot" Chip="True" Text="测试版" />
+    <CheckBox x:Name="chipLegacy" Chip="True" Text="远古版" />
+    <CheckBox x:Name="chipAprilFools" Chip="True" Text="愚人节版" />
+  </StackPanel>
+
+  <Grid Grid.Row="2">
+    <ListView x:Name="versionList" ItemHeight="72" Spacing="8" ShowScrollBar="True" Padding="0">
+      <ListView.ItemTemplate>
+        <DataTemplate>
+          <!--  整行可点击：点了直接进安装页（不再需要右侧「下载」按钮）  -->
+          <Border Classes="card" Padding="14,12">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <Border Grid.Column="0" Width="44" Height="44" Margin="0,0,14,0" Classes="sunken"
+                      CornerRadius="12" VerticalAlignment="Center">
+                <Image SourcePath="Assets/Grass_Block.png" Width="36" Height="36" Stretch="Uniform" />
+              </Border>
+
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                <TextBlock Classes="subtitle" Text="{Binding Version}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Classes="caption" Text="{Binding Date}" />
+                  <!--  非正式版才标类型：正式版不标（那是常态，标了是噪音）  -->
+                  <TextBlock Classes="caption" Text="{Binding KindLabel}"
+                             IsVisible="{Binding ShowKindLabel}" />
+                </StackPanel>
+              </StackPanel>
+
+              <IconView Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
+                        IconData="M9 5 L16 12 L9 19" Size="16" />
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ListView.ItemTemplate>
+    </ListView>
+
+    <!--  空状态：搜索无结果 / 一个筛选都没勾时显示（文案由代码切换）  -->
+    <TextBlock x:Name="emptyText" Classes="secondary" MaxWidth="360" Align="Center"
+               HorizontalAlignment="Center" VerticalAlignment="Center"
+               IsVisible="False" Wrap="Wrap"
+               Text="没有匹配的版本，换个关键词试试" />
+  </Grid>
+</Grid>

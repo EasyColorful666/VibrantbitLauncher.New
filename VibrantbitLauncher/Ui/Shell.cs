@@ -1,0 +1,1999 @@
+using SkiaSharp;
+using Vibrant.UI.Platform;
+using VibrantbitLauncher.Helpers;
+using VibrantbitLauncher.Localization;
+using MinecraftLaunch.Base.Models.Authentication;
+using VibrantbitLauncher.Models;
+using VibrantbitLauncher.Services;
+using VibrantbitLauncher.Services.Download;
+using CommunityToolkit.Mvvm.Messaging;
+using VibrantbitLauncher.Pages;
+
+namespace VibrantbitLauncher;
+
+/// <summary>
+/// 启动器外壳：标题栏 + 侧栏 + 页面宿主 + 轻提示。
+/// 负责所有"壳层"状态（当前页、导航高亮、壁纸、语言重建），不放业务。
+/// </summary>
+public sealed class Shell
+{
+    private readonly Dictionary<string, NavEntry> _nav = new(StringComparer.Ordinal);
+
+    private Element _root = null!;
+    private StackPanel _navHost = null!;
+    private StackPanel _navBottom = null!;
+    private Border _pageInner = null!;
+    private StackPanel _toastHost = null!;
+    private Image _wallpaper = null!;
+    private Border _wallpaperScrim = null!;
+    private TitleBar _titleBar = null!;
+    private MotionHost _motion = new();
+
+    /// <summary>离屏截图模式：跳过进场动效，直接落定。</summary>
+    private bool _motionless;
+
+    /// <summary>内置壁纸里当默认的那张：设置里没指定图片时用它。</summary>
+    private const string DefaultWallpaperPath = "/Assets/bg1.jpg";
+
+    /// <summary>侧栏收起时的宽度：48 放不下 32px 按钮的呼吸感，用户反馈太窄，加到 64。</summary>
+    private const double CompactNavWidth = 64;
+
+    /// <summary>侧栏「目标」状态（不是当前宽度 —— 动画途中两者不一样）。</summary>
+    private bool _navCompact;
+
+    private Border? _navPane;
+
+    private BackgroundChangedMessage? _background;
+
+    private ShellPage? _current;
+    private string _currentKey = string.Empty;
+    private readonly Stack<string> _history = new();
+    private bool _navigatingBack;
+
+    public Application App { get; }
+
+    public VisualRoot Root { get; }
+
+    public StackPanel ToastHost => _toastHost;
+
+    /// <summary>
+    /// 列表行建好之后的附加处理。行模板里没法写"取当前值再订阅变化"这种逻辑
+    /// （框架的绑定只做单向赋值），页面在 OnShown 挂上来、OnHidden 摘掉。
+    /// </summary>
+    public static Action<Element>? RowMaterialized { get; set; }
+
+    private sealed record NavEntry(NavItem? Item, Func<ShellPage> Factory);
+
+    public Shell(Application app)
+    {
+        App = app;
+        Root = new VisualRoot();
+        AppServices.Shell = this;
+    }
+
+    /// <summary>装配主窗口并开始跑帧循环。</summary>
+    public void Start()
+    {
+        // 无头自检（截图 / 冒烟）只排一两次版就拍，进场动效来不及播完会把页面
+        // 停在 Opacity=0 —— 必须在首次 ShowPage 之前关掉，不能等到各分支里。
+        _motionless = Environment.GetEnvironmentVariable("VBL_PNG") is { Length: > 0 }
+            || Environment.GetEnvironmentVariable("VBL_SMOKE") == "1";
+        _root = Xaml.LoadResource(typeof(Shell).Assembly, "Ui.MainWindow.xaml", this);
+        Root.Content = _root;
+
+        _navHost = Xaml.Find<StackPanel>(_root, "NavHost")!;
+        _navBottom = Xaml.Find<StackPanel>(_root, "NavBottom")!;
+        _pageInner = Xaml.Find<Border>(_root, "PageInner")!;
+        _toastHost = Xaml.Find<StackPanel>(_root, "ToastHost")!;
+        _wallpaper = Xaml.Find<Image>(_root, "Wallpaper")!;
+        _wallpaperScrim = Xaml.Find<Border>(_root, "WallpaperScrim")!;
+
+        // 壁纸铺满整窗：不摘掉命中权的话，从根节点做命中测试会被它整张吞掉，
+        // 页面上所有按钮都变成"点不到"（冒烟自检的按钮中心检查会全红）。
+        _wallpaper.HitTestMode = HitTestMode.None;
+        _wallpaperScrim.HitTestMode = HitTestMode.None;
+        _titleBar = Xaml.Find<TitleBar>(_root, "Title")!;
+
+        // 动效驱动器：0 尺寸、不命中，只借全树 Tick 驱动页面转场与壁纸呼吸
+        // 动效驱动器挂到顶层 Grid：Grid 是叠加布局，0 尺寸的它不挤任何兄弟。
+        // 千万别塞进 DockPanel —— 最后一个子元素会变成 fill 子元素，把 PageInner 的
+        // 布局顶掉（冒烟的按钮中心命中检查当场红了 42 个）。
+        _motion.HitTestMode = HitTestMode.None;
+        if (_root is Grid topGrid)
+            topGrid.Add(_motion);
+
+        _motion.AttachWallpaper(_wallpaper);
+        _motion.Instant = _motionless;
+
+        AppServices.Notifications = new NotificationService(_toastHost);
+        AppServices.Dialogs = new DialogService();
+        AppServices.FilePicker = new FilePickerService();
+
+        // 列表行是 DataTemplate 现场生成的，不经过 ShellPage.Load，单独挂一次上色。
+        // 页面还能挂一个附加钩子（比如给行里的勾选框补初始值），串在上色之后。
+        TemplateHooks.Materialized = element =>
+        {
+            ThemePainter.Apply(element);
+            RowMaterialized?.Invoke(element);
+        };
+
+        BuildBrand();
+        BuildNavigation();
+
+        // 上次收过侧栏的话启动时直接落回紧凑宽度（此前只存不恢复，重启后永远展开）。
+        // 必须在 BuildNavigation 之后：导航项要先建出来才能切 Compact，否则漏出半个字。
+        _navCompact = SettingsService.Current.NavigationCompact;
+        if (_navCompact)
+        {
+            if (Xaml.Find<Border>(_root, "NavPane") is { } navPane)
+            {
+                navPane.Width = CompactNavWidth;
+                _navPane = navPane;
+            }
+
+            ApplyNavCompact(true);
+        }
+
+        Theme.Changed += OnThemeChanged;
+        Localize.Changed += OnLanguageChanged;
+
+        // 背景是"外壳"的事：设置页只广播配置，真正换图/换底色的地方在这里。
+        WeakReferenceMessenger.Default.Register<BackgroundChangedMessage>(this, (_, message) =>
+            Ui.Post(() =>
+            {
+                _background = message;
+                ApplyBackgroundVisual();
+            }));
+
+        // 主题是设置里读出来的，必须等 ApplyAll 之后再刷外壳 ——
+        // 早刷一遍的话 `Theme.Current` 还是默认浅色，深色模式下侧栏会停在浅色上。
+        SettingsService.ApplyAll();
+        ApplyChrome();
+
+        ShowPage("launch");
+
+        // 静态截图自检：VBL_PNG=<目录> 时把 VBL_PAGES 里列的页面离屏渲染成 PNG 后退出。
+        // 无窗口、不抢焦点，纯给"改了布局想看一眼"用（离屏后端不画画，得自己开画布）。
+        if (Environment.GetEnvironmentVariable("VBL_PNG") is { Length: > 0 } pngDir)
+        {
+            RunSnapshots(pngDir);
+            return;
+        }
+
+        if (SettingsService.Current.IsFirstRun)
+            ShowWelcome();
+
+        if (Environment.GetEnvironmentVariable("VBL_SMOKE") == "1")
+        {
+            RunSmoke();
+            return;
+        }
+
+        // 托盘要等窗口真正建出来才能挂（Shell_NotifyIcon 要窗口句柄），
+        // 所以挂在 Shown 上，而不是在 Run 之前直接调。
+        App.Shown += SetupTray;
+        App.Run(Root);
+    }
+
+    /// <summary>
+    /// 冒烟自检：把每个页面都建一遍再丢掉，任何 XAML 解析 / 绑定问题都会在这里当场抛出来。
+    /// 只在 <c>VBL_SMOKE=1</c> 时跑，跑完直接退出，不进入帧循环。
+    /// </summary>
+    private void RunSmoke()
+    {
+        // XAML 里写错 / 框架不支持的属性只会走 Trace，默认没人看。
+        // 自检时接一个监听器，把「已跳过」这类问题全部打出来。
+        System.Diagnostics.Trace.Listeners.Add(
+            new System.Diagnostics.TextWriterTraceListener(Console.Error) { TraceOutputOptions = 0 });
+
+        var failed = 0;
+
+        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail" })
+        {
+            try
+            {
+                ShowPage(key);
+
+                // 光建页面不够：列表行是 DataTemplate 现场生成的，只有真的建一行才会暴露
+                // 模板里的解析错误，所以这里对每个带模板的 ListView 都试建一行。
+                foreach (var list in FindAll<ListView>(_current!.Root))
+                {
+                    if (list.ItemTemplate is not { } template)
+                        continue;
+
+                    try
+                    {
+                        template.Build(null);
+                    }
+                    catch (Exception ex)
+                    {
+                        throw new InvalidOperationException($"{key} 的列表行模板有问题：{ex.Message}", ex);
+                    }
+                }
+
+                // 页面要真的排一遍才有 Bounds：否则下面的命中检查全是 0。
+                Root.Measure(new Size(App.ClientSize.Width, App.ClientSize.Height));
+                Root.Arrange(new Rect(0, 0, App.ClientSize.Width, App.ClientSize.Height));
+
+                CheckButtonCenters(key);
+
+                Console.Error.WriteLine($"[smoke] {key} ok");
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                Console.Error.WriteLine($"[smoke] {key} 失败：{ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        Console.Error.WriteLine(failed == 0 ? "[smoke] 全部通过" : $"[smoke] {failed} 个页面失败");
+        Environment.ExitCode = failed == 0 ? 0 : 2;
+        App.Exit();
+    }
+
+    /// <summary>
+    /// 命中检查：每个可见按钮的**正中心**必须点得中它自己。
+    ///
+    /// <para>
+    /// 这条专门盯「按钮里放了图标 + 两行文字」的写法 —— 命中的永远是最深的那个 TextBlock，
+    /// 如果事件不往可交互祖先冒泡，按钮就只有没被内容盖住的边缘能点，中间点上去毫无反应。
+    /// </para>
+    /// </summary>
+    private void CheckButtonCenters(string pageKey)
+    {
+        if (_current is null)
+            return;
+
+        var root = Root;
+        var misses = new List<string>();
+
+        // 轻提示是页面之上的浮层，会盖住右下角的按钮；这里只检查页面自身的命中，
+        // 先把浮层摘掉，否则「皮肤不可用」这类提示会让无关按钮误报成点不到。
+        ToastHost.Clear();
+
+        foreach (var button in FindAll<Button>(_current.Root))
+        {
+            if (!button.IsVisible || !button.IsEnabled
+                || button.Bounds.Width < 32 || button.Bounds.Height < 16)
+                continue;
+
+            var center = ToRoot(button, root, new Point(button.Bounds.Width / 2, button.Bounds.Height / 2));
+
+            // 滚到视口外的按钮点不到是正常的（设置页一屏放不下）
+            if (center.X < 0 || center.Y < 0
+                || center.X > App.ClientSize.Width || center.Y > App.ClientSize.Height)
+                continue;
+            var hit = root.HitTest(center);
+
+            // 排障开关：关掉冒泡，直接拿"最深命中"比较 —— 用来确认这条检查真的能抓到问题
+            var target = Environment.GetEnvironmentVariable("VBL_HIT_RAW") == "1"
+                ? hit
+                : Application.InteractiveTarget(hit) ?? hit;
+
+            if (!ReferenceEquals(target, button))
+            {
+                var label = string.IsNullOrEmpty(button.Text) ? "(无文字按钮)" : button.Text;
+                misses.Add($"{label} @{center.X:0},{center.Y:0} → {target?.GetType().Name ?? "null"}");
+            }
+        }
+
+        if (misses.Count > 0)
+            Console.Error.WriteLine($"[hit] {pageKey}：{misses.Count} 个按钮中心点没命中自己 —— {string.Join("；", misses)}");
+    }
+
+    /// <summary>元素局部坐标 → 根坐标（逐层累加 Bounds，框架没有现成的 TranslatePoint）。</summary>
+    private static Point ToRoot(Element element, Element root, Point local)
+    {
+        var point = local;
+        for (var e = element; e is not null && !ReferenceEquals(e, root); e = e.Parent)
+            point = new Point(point.X + e.Bounds.X, point.Y + e.Bounds.Y);
+
+        return point;
+    }
+
+    /// <summary>
+    /// 离屏截图：把指定页面排一遍、画进 SKSurface、存成 PNG。
+    ///
+    /// <para>
+    /// 布局与绘制的问题（元素错位、文本重影、图标被裁）只有真出像素才看得出来，
+    /// 而真开窗会抢焦点。离屏后端不发 Paint，所以这里自己开画布、自己调
+    /// <see cref="Element.Render"/>，与 <c>Application</c> 每帧走的是同一条路径
+    /// （先 canvas.Clear 再根节点 Render）。
+    /// </para>
+    /// </summary>
+    private void RunSnapshots(string dir)
+    {
+        System.Diagnostics.Trace.Listeners.Add(
+            new System.Diagnostics.TextWriterTraceListener(Console.Error) { TraceOutputOptions = 0 });
+
+        Directory.CreateDirectory(dir);
+
+        var width = (int)Math.Round(App.ClientSize.Width);
+        var height = (int)Math.Round(App.ClientSize.Height);
+        var pages = (Environment.GetEnvironmentVariable("VBL_PAGES") ?? "launch").Split(
+            ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        foreach (var key in pages)
+        {
+            if (key == "probe")
+            {
+                RenderProbe(dir);
+                continue;
+            }
+
+            if (key == "live")
+            {
+                RenderLiveDetail(dir, width, height);
+                continue;
+            }
+
+            ShowPage(key);
+
+            // 两轮"排版 → 跑一帧"：第一轮常有东西在 Measure 里才申请下一帧（列表建行就是），
+            // 只排一次会拍到空列表。
+            for (var pass = 0; pass < 3; pass++)
+            {
+                Root.Measure(new Size(width, height));
+                Root.Arrange(new Rect(0, 0, width, height));
+                Root.Tick(0.016);
+            }
+
+            Root.Measure(new Size(width, height));
+            Root.Arrange(new Rect(0, 0, width, height));
+
+
+            using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            var canvas = surface.Canvas;
+            canvas.Clear(SKColors.White);
+
+            // 把 surface 交给上下文：磨砂玻璃要回读像素，离屏这条路径也得同样能"磨"，
+            // 否则截图和真机看到的不是同一个界面。
+            var rc = new RenderContext(canvas, 1) { Surface = surface };
+            Root.Render(rc);
+
+            if (rc.Depth != 0)
+                Console.Error.WriteLine($"[png] {key} 的 Push/Pop 不配对：depth={rc.Depth}");
+
+            using var image = surface.Snapshot();
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            var path = Path.Combine(dir, key + ".png");
+            using var file = File.Create(path);
+            data.SaveTo(file);
+
+            Console.Error.WriteLine($"[png] {key} → {path}（{width}×{height}）");
+        }
+
+        Environment.ExitCode = 0;
+        App.Exit();
+    }
+
+    /// <summary>
+    /// 真实数据样张：拿一个真项目（Sodium）走一遍「资源详情页」，等文件列表拉回来再截图。
+    /// 只在 <c>VBL_PAGES=live</c> 时跑，用来确认网络那一层真的通了 —— 页面能建起来不代表有内容。
+    /// </summary>
+    private void RenderLiveDetail(string dir, int width, int height)
+    {
+        System.Diagnostics.Trace.Listeners.Add(
+            new System.Diagnostics.TextWriterTraceListener(Console.Error) { TraceOutputOptions = 0 });
+
+        ShowModDetail("AANobbMI", ModrinthSearchService.TypeMod);
+        var page = _current as ModDetailPage;
+
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (DateTime.UtcNow < deadline && (page?.FileCount ?? 0) == 0)
+            Thread.Sleep(100);
+
+        Console.Error.WriteLine($"[live] 文件数 = {page?.FileCount ?? -1}");
+
+        Root.Measure(new Size(width, height));
+        Root.Arrange(new Rect(0, 0, width, height));
+
+        using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var canvas = surface.Canvas;
+        canvas.Clear(SKColors.White);
+
+        var rc = new RenderContext(canvas, 1) { Surface = surface };
+        Root.Render(rc);
+
+        using var image = surface.Snapshot();
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        var path = Path.Combine(dir, "live.png");
+        using var file = File.Create(path);
+        data.SaveTo(file);
+
+        Console.Error.WriteLine($"[png] live → {path}（{width}×{height}）");
+    }
+
+    /// <summary>
+    /// 小样张：把几个可疑的排版单元按 4 倍放大画出来，专门用来判"图标被裁 / 文字重影"。
+    /// 只在 <c>VBL_PAGES=probe</c> 时跑。
+    /// </summary>
+    private void RenderProbe(string dir)
+    {
+        var variants = new (string Name, Border Box)[]
+        {
+            ("a-current", new Border
+            {
+                Width = 44, Height = 44, CornerRadius = 12, Background = Theme.Current.Sunken,
+                Child = new Image { SourcePath = "Assets/Grass_Block.png", Width = 36, Height = 36 }
+            }),
+            ("b-padded", new Border
+            {
+                Width = 44, Height = 44, CornerRadius = 12, Background = Theme.Current.Sunken,
+                Padding = new Thickness(4),
+                Child = new Image { SourcePath = "Assets/Grass_Block.png" }
+            }),
+            ("c-fill", new Border
+            {
+                Width = 44, Height = 44, CornerRadius = 12, Background = Theme.Current.Sunken,
+                Child = new Image { SourcePath = "Assets/Grass_Block.png" }
+            }),
+            // 头像格的真实写法：40×40 里放一张不写尺寸的皮肤图。
+            ("d-avatar", new Border
+            {
+                Width = 40, Height = 40, CornerRadius = 8, Background = Theme.Current.Sunken,
+                Child = new Image { SourcePath = "Assets/steve.png", Stretch = ImageStretch.Uniform }
+            }),
+            // 矢量图标格：40×40 里放 20 的图标（之前它贴着左上角）。
+            ("e-icon", new Border
+            {
+                Width = 40, Height = 40, CornerRadius = 8, Background = Theme.Current.Sunken,
+                Child = new IconView
+                {
+                    IconData = "M12 4 A4 4 0 1 1 11.99 4 M4 20 C4 16.4 7.6 14 12 14 S20 16.4 20 20",
+                    Size = 20
+                }
+            })
+        };
+
+        const double scale = 4;
+
+        foreach (var (name, box) in variants)
+        {
+            box.Measure(new Size(box.Width, box.Height));
+            box.Arrange(new Rect(0, 0, box.Width, box.Height));
+
+            Console.Error.WriteLine(
+                $"[probe] {name}: box={box.Bounds} child={box.Child?.Bounds} "
+                + $"halign={box.Child?.HorizontalAlignment} size={box.Child?.Width}×{box.Child?.Height}");
+
+            var w = (int)(box.Width * scale);
+            var h = (int)(box.Height * scale);
+
+            using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+            var canvas = surface.Canvas;
+            canvas.Clear(SKColors.White);
+            canvas.Scale((float)scale);
+
+            var rc = new RenderContext(canvas, scale) { Surface = surface };
+            box.Render(rc);
+
+            using var image = surface.Snapshot();
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            var path = Path.Combine(dir, $"probe-{name}.png");
+            using var file = File.Create(path);
+            data.SaveTo(file);
+
+            Console.Error.WriteLine($"[png] probe-{name} → {path}（{w}×{h}，{scale}x）");
+        }
+
+        // 文本在非整数缩放下会不会出现"重影"：1x / 1.25x / 1.5x 各画一遍。
+        foreach (var textScale in new[] { 1.0, 1.25, 1.5 })
+        {
+            var block = new TextBlock("下载文件 3988/5148", 16);
+            block.Measure(new Size(400, 40));
+            block.Arrange(new Rect(0, 0, 400, 40));
+
+            var w = (int)(400 * textScale);
+            var h = (int)(40 * textScale);
+
+            using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+            var canvas = surface.Canvas;
+            canvas.Clear(SKColors.White);
+            canvas.Scale((float)textScale);
+
+            var rc = new RenderContext(canvas, textScale);
+            block.Render(rc);
+
+            using var image = surface.Snapshot();
+            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+            var path = Path.Combine(dir, $"probe-text-{textScale:0.00}.png");
+            using var file = File.Create(path);
+            data.SaveTo(file);
+
+            Console.Error.WriteLine($"[png] probe-text-{textScale:0.00} → {path}（{w}×{h}）");
+        }
+    }
+
+    private static IEnumerable<T> FindAll<T>(Element root) where T : Element
+    {        var results = new List<T>();
+
+        void Walk(Element element)
+        {
+            if (element is T match)
+                results.Add(match);
+
+            foreach (var child in element.TraverseChildrenPublic())
+                Walk(child);
+        }
+
+        Walk(root);
+        return results;
+    }
+
+    // ===== 外观 =====
+
+    private void BuildBrand()
+    {
+        var stack = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VAlign.Center
+        };
+
+        // 标题栏图标必须是软件自己的图标（Assets/icon.ico 转出的 PNG），不再画一个近似的方块。
+        stack.Add(new Image
+        {
+            SourcePath = "Assets/app-icon.png",
+            Width = 16,
+            Height = 16,
+            Stretch = ImageStretch.Uniform
+        });
+
+        stack.Add(new TextBlock("VibrantbitLauncher", 14, bold: true)
+        {
+            Foreground = Theme.Current.TextPrimary,
+            VerticalAlignment = VAlign.Center
+        });
+
+        _titleBar.Leading = stack;
+    }
+
+    private void BuildNavigation()
+    {
+        // 侧栏项与原版一致：启动 / 账户 / 下载中心 / 下载任务 / 多人，设置沉在底部。
+        // 版本管理、下载详情、安装、模组都是从页面内部进去的，不在侧栏列出来。
+        AddNav(_navHost, "launch", "启动", IconPaths.Play);
+        AddNav(_navHost, "account", "账户", IconPaths.User);
+        AddNav(_navHost, "downloadHub", "下载中心", IconPaths.Download);
+        AddNav(_navHost, "downloadCenter", "下载任务", IconPaths.Clock);
+        AddNav(_navHost, "multiplayer", "多人", IconPaths.Users);
+
+        AddNav(_navBottom, "settings", "设置", IconPaths.Gear);
+
+        // 隐藏页：从别的页面跳进来，用返回键退出。
+        Register("versions", () => new VersionsPage());
+        Register("download", () => new DownloadPage());
+        Register("install", () => new InstallPage());
+        Register("mods", () => new ModsPage());
+        Register("resources", () => new DownloadResourcesPage());
+        Register("java", () => new JavaDownloadPage());
+        Register("news", () => new NewsDetailPage());
+        Register("modDetail", () => new ModDetailPage());
+
+        AppNavigation.Navigator = key =>
+        {
+            if (!_nav.ContainsKey(key))
+                return false;
+
+            ShowPage(key);
+            return true;
+        };
+
+        AppNavigation.Backer = GoBack;
+    }
+
+    private readonly List<NavItem> _navItems = new();
+
+    private void AddNav(StackPanel host, string key, string text, string icon)
+    {
+        var item = new NavItem(text) { IconData = icon, Height = 40 };
+        item.Click += () => ShowPage(key);
+        host.Add(item);
+        _navItems.Add(item);
+
+        Register(key, () => CreatePage(key), item);
+    }
+
+    /// <summary>紧凑态导航项只画图标。不切的话文字按展开布局画在 x=40，64px 宽正好漏出一个字。</summary>
+    private void ApplyNavCompact(bool compact)
+    {
+        foreach (var item in _navItems)
+            item.Compact = compact;
+    }
+
+    /// <summary>登记一个页面路由。不给 <paramref name="item"/> 就是隐藏页（无侧栏入口）。</summary>
+    private void Register(string key, Func<ShellPage> factory, NavItem? item = null)
+        => _nav[key] = new NavEntry(item, factory);
+
+    private static ShellPage CreatePage(string key) => key switch
+    {
+        "launch" => new LaunchPage(),
+        "account" => new AccountPage(),
+        "downloadHub" => new DownloadHubPage(),
+        "downloadCenter" => new DownloadCenterPage(),
+        "multiplayer" => new MultiplayerPage(),
+        "settings" => new SettingsPage(),
+        "versions" => new VersionsPage(),
+        "download" => new DownloadPage(),
+        "install" => new InstallPage(),
+        "mods" => new ModsPage(),
+        "resources" => new DownloadResourcesPage(),
+        "java" => new JavaDownloadPage(),
+        "news" => new NewsDetailPage(),
+        "modDetail" => new ModDetailPage(),
+        _ => new LaunchPage()
+    };
+
+    private void ApplyChrome()
+    {
+        Root.Background = Theme.Current.Canvas;
+
+        // 外壳自己也要过一遍主题：标题栏和侧栏的"液态磨砂"就是从这里的 rail 类来的。
+        // 以前只有页面走 ThemePainter，外壳的轨道色一直是缺的（只是白底上看不出来）。
+        ThemePainter.Apply(_root);
+
+        if (Xaml.Find<Border>(_root, "PageInner") is { } inner)
+            inner.Background = null;
+
+        // 壁纸遮罩的颜色是跟着"壁纸深浅 + 主题"算出来的，不能在这里写死一个值：
+        // 早先这里直接盖一层深色遮罩，会把 ApplyBackgroundVisual 铺好的白色雾化顶掉，
+        // 壁纸整张变清晰，页面上的字直接没法看。统一交给它按当前配置重算。
+        ApplyBackgroundVisual();
+    }
+
+    /// <summary>
+    /// 标题栏左端的抽屉按钮：侧栏 184 ⇄ 64，紧凑态只留图标。
+    ///
+    /// <para>
+    /// 宽度和导航项的文字一起逐帧插值（见 <see cref="MotionHost.PlayNavDrawer"/>）：
+    /// 只动画宽度的话，文字要么在收缩过程中被侧栏边缘切掉半个字，要么在最后一帧
+    /// 因为图标重新居中而横跳一次。往返都能打断，连点不会跳。
+    /// </para>
+    /// </summary>
+    private void OnToggleNavDrawer()
+    {
+        _navPane ??= Xaml.Find<Border>(_root, "NavPane");
+        if (_navPane is not { } pane)
+            return;
+
+        // 用「目标状态」而不是当前宽度判断：动画播到一半再点一下也要能正确反向
+        _navCompact = !_navCompact;
+        var compact = _navCompact;
+
+        // 展开时先把导航项切回完整布局（文字透明度还是 0，看不到），
+        // 让宽度动画一开始就按展开尺寸测量；收起则等动画结束再切，避免文字提前消失。
+        if (!compact)
+            ApplyNavCompact(false);
+
+        if (Xaml.Find<Button>(_root, "NavDrawerButton") is { } button)
+            button.ToolTip = compact ? "收起侧栏" : "展开侧栏";
+
+        _motion.PlayNavDrawer(pane, _navItems, compact ? CompactNavWidth : 184, compact, () =>
+        {
+            if (compact)
+                ApplyNavCompact(true);
+
+            // 宽度变了，整棵树按新宽度重排一次（不重建页面，页面状态和滚动位置都留着）
+            Root.InvalidateMeasure();
+        });
+
+        SettingsService.Current.NavigationCompact = compact;
+        SettingsService.Save();
+    }
+
+    private void OnThemeChanged() => Ui.Post(() =>
+    {
+        // 外壳（标题栏 / 侧栏 / 壁纸遮罩）用的是自己的材质与底色，
+        // 以前只重刷页面，切到深色后侧栏还停在浅色那套上 —— 一块亮斑。
+        ApplyChrome();
+        ReloadCurrent();
+    });
+
+    private void OnLanguageChanged() => Ui.Post(() =>
+    {
+        ReloadCurrent();
+        RefreshTrayMenu();
+    });
+
+    // ===== 页面 =====
+
+    public void ShowPage(string key)
+    {
+        if (!_nav.TryGetValue(key, out var entry))
+            return;
+
+        if (!_navigatingBack && !string.IsNullOrEmpty(_currentKey) && _currentKey != key)
+            _history.Push(_currentKey);
+
+        _current?.OnHidden();
+        _current = entry.Factory();
+        _currentKey = key;
+
+        _pageInner.Child = _current.Root;
+        _current.OnShown();
+
+        foreach (var (entryKey, nav) in _nav)
+        {
+            if (nav.Item is not { } item)
+                continue;
+
+            item.IsActive = entryKey == key;
+            item.InvalidateRender();
+        }
+
+        // 换页后回到顶部：ScrollViewer 没有对外暴露的滚动入口，
+        // 用空元素触发一次重排，让它的 offset 被 Clamp 回 0。
+        Root.InvalidateMeasure();
+
+        PlayEnterMotion();
+    }
+
+    /// <summary>
+    /// 进场动效（迁移自原版动效层）：页面转场 + 页面上所有列表逐项落定。
+    /// 页面每次切换都重建，控件是全新实例，播一次不会有残留。
+    /// </summary>
+    private void PlayEnterMotion()
+    {
+        if (_motionless)
+            return;
+
+        _motion.PlayPageEnter(_pageInner, SettingsService.Current.PageTransition is "Fade" or "None"
+            ? SettingsService.Current.PageTransition
+            : "Slide");
+
+        foreach (var list in _current!.Root.GetDescendants().OfType<ListView>())
+            list.PlayFlyIn();
+    }
+
+    public void ReloadCurrent()
+    {
+        if (string.IsNullOrEmpty(_currentKey))
+            return;
+
+        Root.Background = Theme.Current.Canvas;
+        BuildBrand();
+        ApplyBackgroundVisual();
+        ShowPage(_currentKey);
+    }
+
+    /// <summary>回上一页；返回栈为空时回「启动」页。</summary>
+    public bool GoBack()
+    {
+        var target = _history.Count > 0 ? _history.Pop() : "launch";
+        _navigatingBack = true;
+        try
+        {
+            ShowPage(target);
+        }
+        finally
+        {
+            _navigatingBack = false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 打开资源详情（「模组文件」页）：列出一个项目的所有可下载文件，
+    /// 支持装进实例、装成新实例、另存为。
+    /// </summary>
+    public void ShowModDetail(string projectId, string? projectType = null)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+            return;
+
+        ShowPage("modDetail");
+
+        if (_current is ModDetailPage page)
+            _ = page.LoadForProject(projectId, projectType);
+    }
+
+    /// <summary>切到「版本」页并直接展开某个实例的模组/存档管理。</summary>
+    public void ShowVersions(string? version)
+    {
+        ShowPage("versions");
+
+        if (string.IsNullOrWhiteSpace(version))
+            return;
+
+        WeakReferenceMessenger.Default.Send(version, "McVersionForManage");
+    }
+
+    public void Minimize() => App.Minimize();
+
+    public void Close() => App.Exit();
+
+    // ===== 系统托盘 =====
+
+    private const string TrayShow = "tray.show";
+    private const string TrayStopMultiplayer = "tray.stop";
+    private const string TrayToggleMinimize = "tray.minimize";
+    private const string TrayExit = "tray.exit";
+
+    private byte[]? _trayIconBytes;
+    private bool _trayReady;
+
+    /// <summary>
+    /// 挂系统托盘：图标就是程序自带的 icon.ico，菜单和以前的版本保持一致 ——
+    /// 状态行、显示主界面、断开联机、最小化开关、退出。
+    ///
+    /// <para>
+    /// <b>托盘常驻，不再由"关闭窗口时最小化到托盘"决定</b>：那个开关管的是"点叉之后窗口收不收起来"，
+    /// 不是"托盘在不在"。以前把两件事绑在一起，结果没开开关的机器上托盘根本不出现，
+    /// 联机核在后台跑着也找不到入口。
+    /// </para>
+    ///
+    /// <para>
+    /// 后端不支持托盘（X11）时什么也不做 —— 关窗就按原来的行为退出程序，
+    /// 不会出现"窗口没了程序还在后台"。
+    /// </para>
+    /// </summary>
+    private void SetupTray()
+    {
+        if (!App.SupportsTray || _trayReady)
+            return;
+
+        try
+        {
+            using var stream = EmbeddedAssets.Open("/Assets/icon.ico");
+            if (stream is null)
+                return;
+
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            _trayIconBytes = buffer.ToArray();
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "读取托盘图标失败");
+            return;
+        }
+
+        _trayReady = true;
+
+        App.TrayActivated += () => Ui.Post(() => App.ShowFromTray());
+        App.TrayCommandInvoked += id => Ui.Post(() => OnTrayCommand(id));
+
+        // 联机内核的状态直接反映在状态行和「断开联机」的可用性上。
+        // StateChanged 可能从后台线程发，必须回 UI 线程再重建菜单。
+        if (AppServices.EasyTier is { } easy)
+            easy.StateChanged += OnMultiplayerStateChanged;
+
+        UpdateCloseIntercept();
+        RefreshTrayMenu();
+
+        Serilog.Log.Information("系统托盘已挂上：图标{Attached}，最小化开关{State}",
+            App.TrayAttached ? "已出现" : "未出现",
+            SettingsService.Current.MinimizeToTray ? "开" : "关");
+    }
+
+    /// <summary>
+    /// 设置里开关「最小化到托盘」后即时生效。托盘本身常驻，这里只改"点叉收不收"，
+    /// 顺手把菜单里的勾去掉/勾上。
+    /// </summary>
+    public void ApplyTrayEnabled(bool enabled)
+    {
+        if (!App.SupportsTray)
+            return;
+
+        if (!_trayReady)
+        {
+            SetupTray();
+            return;
+        }
+
+        UpdateCloseIntercept();
+        RefreshTrayMenu();
+    }
+
+    /// <summary>关窗行为：勾着就收进托盘，没勾就照常退出。</summary>
+    private void UpdateCloseIntercept()
+    {
+        if (!_trayReady)
+            return;
+
+        App.CloseIntercept = SettingsService.Current.MinimizeToTray
+            ? () =>
+            {
+                App.HideToTray();
+                return true;
+            }
+            : null;
+    }
+
+    private void OnMultiplayerStateChanged()
+        => Ui.Post(RefreshTrayMenu);
+
+    /// <summary>
+    /// 重建托盘菜单。原生菜单不会自己跟着翻译/状态变，语言切换、开关变化、
+    /// 联机状态变化都要重建一次。
+    /// </summary>
+    private void RefreshTrayMenu()
+    {
+        if (!_trayReady || _trayIconBytes is null)
+            return;
+
+        var easy = AppServices.EasyTier;
+        var status = Localize.T("联机：") + Localize.T(easy?.StatusMessage ?? "未启动");
+        var running = easy?.IsRunning == true;
+
+        App.EnableTray(_trayIconBytes, "Vibrantbit Launcher — " + status, new[]
+        {
+            // 状态行只展示，点不动
+            new TrayMenuItem(status, string.Empty, IsEnabled: false),
+            TrayMenuItem.Separator,
+            new TrayMenuItem(Localize.T("显示主界面"), TrayShow),
+            new TrayMenuItem(Localize.T("断开联机（停止虚拟网络）"), TrayStopMultiplayer, IsEnabled: running),
+            new TrayMenuItem(Localize.T("关闭窗口时最小化到托盘"), TrayToggleMinimize,
+                Checked: SettingsService.Current.MinimizeToTray),
+            TrayMenuItem.Separator,
+            new TrayMenuItem(Localize.T("退出启动器"), TrayExit)
+        });
+    }
+
+    private void OnTrayCommand(string id)
+    {
+        switch (id)
+        {
+            case TrayShow:
+                App.ShowFromTray();
+                break;
+
+            case TrayStopMultiplayer:
+                AppServices.EasyTier?.Stop();
+                break;
+
+            case TrayToggleMinimize:
+                SettingsService.Current.MinimizeToTray = !SettingsService.Current.MinimizeToTray;
+                SettingsService.Save();
+                UpdateCloseIntercept();
+                RefreshTrayMenu();
+                break;
+
+            case TrayExit:
+                // 先摘图标再退：直接在通知区域里留个"幽灵图标"，要等鼠标划过才消失
+                App.Window.RemoveTrayIcon();
+                App.Exit();
+                break;
+        }
+    }
+
+    // ===== 壁纸 =====
+
+    /// <summary>
+    /// 按当前背景配置刷底层：无 / 纯色 / 图片。
+    ///
+    /// <para>
+    /// 图片模式的壁纸压在第一层、遮罩压在上面，遮罩不透明度 = 基础值 + 暗角，
+    /// 这样「暗角」滑块在没有独立渐变层的情况下也真的看得见效果。
+    /// </para>
+    /// </summary>
+    private void ApplyBackgroundVisual()
+    {
+        var theme = Theme.Current;
+        var message = _background;
+
+        if (message is null || message.Mode == "None")
+        {
+            _wallpaper.IsVisible = false;
+            _wallpaperScrim.IsVisible = false;
+            Root.Background = theme.Canvas;
+            return;
+        }
+
+        if (message.Mode == "Color")
+        {
+            _wallpaper.IsVisible = false;
+            _wallpaperScrim.IsVisible = false;
+            Root.Background = SettingsService.TryParseColor(message.ColorHex, out var color) ? color : theme.Canvas;
+            return;
+        }
+
+        Root.Background = theme.Canvas;
+
+        var path = string.IsNullOrWhiteSpace(message.ImagePath) ? DefaultWallpaperPath : message.ImagePath;
+        _wallpaper.SourcePath = path;
+        _wallpaper.Opacity = Math.Clamp(message.Opacity, 0.05, 1);
+        _wallpaper.IsVisible = true;
+
+        // 壁纸是"底纹"不是"照片"：用主题底色压一层厚雾（浅色主题 → 白色雾化，深色 → 深色雾化），
+        // 这样侧栏与页头这些直接坐在画布上的文字，在任何一张图上都读得清。
+        // 下限锁在 150：雾再薄，页面标题就压在照片的花纹上了，谁也读不出来。
+        var alpha = (byte)Math.Clamp(210 + message.Vignette * 40, 150, 248);
+        _wallpaperScrim.Background = theme.Canvas.WithAlpha(alpha);
+        _wallpaperScrim.IsVisible = true;
+    }
+
+    // ===== 浮层 =====
+
+    /// <summary>
+    /// 整合包 / 配装码安装窗口：一个真正能看清「在装什么、装到哪一步」的浮层。
+    ///
+    /// <para>
+    /// 左栏是包信息 + 总进度 + 阶段日志，右栏是逐个文件的清单 —— 安装要跑几分钟，
+    /// 只给一条 6px 的进度条，用户既不知道慢在哪，也不知道是不是卡死了。
+    /// 关掉浮层不影响安装（任务中心仍在跑），点「取消安装」才会真的中断。
+    /// </para>
+    /// </summary>
+    public void ShowModpackProgress(ModpackInstallSession session)
+    {
+        var theme = Theme.Current;
+
+        // ---------- 左：包信息 + 总进度 + 阶段日志 ----------
+        var left = new StackPanel { Spacing = 0 };
+
+        left.Add(new TextBlock(session.PackName, theme.FontTitle, bold: true));
+
+        var meta = new TextBlock($"{session.FormatText} · {session.GameVersionText} · {session.LoaderText}", 12)
+        {
+            Foreground = theme.TextTertiary,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        left.Add(meta);
+
+        var source = new TextBlock($"来源：{session.SourceLabel}", 12)
+        {
+            Foreground = theme.TextTertiary,
+            Margin = new Thickness(0, 2, 0, 0)
+        };
+        left.Add(source);
+
+        var instance = new TextBlock(session.InstanceIdText, 12)
+        {
+            Foreground = theme.TextTertiary,
+            Margin = new Thickness(0, 2, 0, 0)
+        };
+        left.Add(instance);
+
+        var percent = new TextBlock($"{session.Percent}%", 30, bold: true)
+        {
+            Margin = new Thickness(0, 16, 0, 0)
+        };
+        left.Add(percent);
+
+        var bar = new ProgressBar { Height = 6, Value = session.Percent, Margin = new Thickness(0, 8, 0, 0) };
+        left.Add(bar);
+
+        var step = new TextBlock(session.StepText, theme.FontBody)
+        {
+            Foreground = theme.TextSecondary,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        left.Add(step);
+
+        var metrics = new TextBlock(string.Empty, 12)
+        {
+            Foreground = theme.TextTertiary,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        left.Add(metrics);
+
+        // 阶段日志：每行「标题 + 说明」，完成的打勾、进行中的高亮
+        var stepsHost = new StackPanel { Spacing = 6, Margin = new Thickness(0, 16, 0, 0) };
+        left.Add(stepsHost);
+
+        // ---------- 右：文件清单 ----------
+        var right = new StackPanel { Spacing = 8 };
+
+        right.Add(new TextBlock("文件清单", theme.FontSection, bold: true));
+
+        var fileHint = new TextBlock(
+            session.HasFiles ? session.FilesText : session.NoFilesText, 12)
+        {
+            Foreground = theme.TextTertiary
+        };
+        right.Add(fileHint);
+
+        var fileList = new ListView { ItemHeight = 40, Spacing = 2, Padding = new Thickness(0) };
+        fileList.ItemTemplate = new DataTemplate(item =>
+        {
+            var entry = item as ModpackFileEntry;
+            var row = new Grid { Height = 38 };
+            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star()));
+            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+
+            var name = new TextBlock(entry?.FileName ?? string.Empty, 12)
+            {
+                MaxLines = 1,
+                VerticalAlignment = VAlign.Center
+            };
+            Grid.SetColumn(name, 0);
+            row.Add(name);
+
+            var detail = new TextBlock(entry?.Detail ?? string.Empty, 11)
+            {
+                Foreground = Theme.Current.TextTertiary,
+                VerticalAlignment = VAlign.Center,
+                MaxLines = 1
+            };
+            Grid.SetColumn(detail, 1);
+            row.Add(detail);
+
+            return row;
+        });
+
+        right.Add(fileList);
+
+        // ---------- 底部：状态 + 按钮 ----------
+        var status = new TextBlock(string.Empty, 12)
+        {
+            Foreground = theme.TextTertiary,
+            VerticalAlignment = VAlign.Center,
+            MaxLines = 2
+        };
+
+        var openFolder = new Button("打开实例目录", ButtonKind.Standard) { MinWidth = 120 };
+        openFolder.Click += () =>
+        {
+            var versions = Path.Combine(SettingsService.ResolveMinecraftFolder(), "versions");
+            var target = session.InstanceIdText is { Length: > 0 } id && id != "尚未创建"
+                ? Path.Combine(versions, id)
+                : versions;
+
+            ShellActions.OpenFolder(Directory.Exists(target) ? target : versions);
+        };
+
+        var cancel = new Button("取消安装", ButtonKind.Danger) { MinWidth = 100 };
+        cancel.Click += () => session.RequestCancel();
+
+        var close = new Button("关闭", ButtonKind.Standard) { MinWidth = 88 };
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HAlign.Right
+        };
+        buttons.Add(openFolder);
+        buttons.Add(cancel);
+        buttons.Add(close);
+
+        var bottom = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
+        DockPanel.SetDock(status, Dock.Left);
+        bottom.Add(status);
+        bottom.Add(buttons);
+
+        // ---------- 组装 ----------
+        var columns = new Grid();
+        columns.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star()));
+        columns.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Pixel(300)));
+        columns.ColumnSpacing = 28;
+
+        Grid.SetColumn(left, 0);
+        columns.Add(left);
+        Grid.SetColumn(right, 1);
+        columns.Add(right);
+
+        var body = new StackPanel { Spacing = 0 };
+        body.Add(new TextBlock(session.WindowTitle, 12)
+        {
+            Foreground = theme.TextTertiary,
+            Margin = new Thickness(0, 0, 0, 6)
+        });
+        body.Add(columns);
+        body.Add(new Border { Height = 1, Background = theme.Hairline, Margin = new Thickness(0, 16, 0, 0) });
+        body.Add(bottom);
+
+        var card = new Border(body, 28, 20)
+        {
+            Background = theme.Surface,
+            BorderBrush = theme.Hairline,
+            BorderThickness = new Thickness(1),
+            Width = 860,
+            MaxHeight = 560,
+            HorizontalAlignment = HAlign.Center,
+            VerticalAlignment = VAlign.Center
+        };
+
+        var popup = new Popup
+        {
+            Child = card,
+            Placement = Placement.Center,
+            Scrim = theme.Scrim,
+            LightDismiss = false,
+            CornerRadius = theme.RadiusL,
+            EdgePadding = 32
+        };
+
+        close.Click += () => App.ClosePopup(popup);
+        App.ShowPopup(popup);
+
+        // ---------- 数据刷新 ----------
+        void SyncFiles()
+        {
+            var snapshot = session.Files.ToList();
+
+            fileList.Items.Clear();
+            foreach (var entry in snapshot)
+                fileList.Items.Add(entry);
+
+            fileList.Refresh();
+            fileHint.Text = session.HasFiles ? session.FilesText : session.NoFilesText;
+        }
+
+        void SyncSteps()
+        {
+            stepsHost.Clear();
+
+            foreach (var item in session.Steps)
+            {
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Pixel(18)));
+                row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star()));
+
+                var mark = new TextBlock(
+                    item.IsDone ? "✓" : item.IsFailed ? "!" : item.IsActive ? "•" : "·",
+                    12)
+                {
+                    Foreground = item.IsFailed ? theme.Danger
+                        : item.IsDone ? theme.Success
+                        : item.IsActive ? theme.Accent
+                        : theme.TextTertiary,
+                    VerticalAlignment = VAlign.Top
+                };
+                Grid.SetColumn(mark, 0);
+                row.Add(mark);
+
+                var text = new StackPanel { Spacing = 1 };
+                text.Add(new TextBlock(item.Title, 12)
+                {
+                    Foreground = item.IsPending ? theme.TextTertiary : theme.TextPrimary,
+                    Bold = item.IsActive
+                });
+                text.Add(new TextBlock(item.Detail, 11)
+                {
+                    Foreground = theme.TextTertiary,
+                    Wrap = TextWrap.Wrap
+                });
+                Grid.SetColumn(text, 1);
+                row.Add(text);
+
+                stepsHost.Add(row);
+            }
+        }
+
+        void SyncAll()
+        {
+            percent.Text = $"{session.Percent}%";
+            bar.Value = session.Percent;
+            step.Text = session.StepText;
+            instance.Text = session.InstanceIdText;
+
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(session.Speed))
+                parts.Add(session.Speed);
+            parts.Add(session.FilesText);
+            parts.Add(session.ElapsedText);
+            if (!string.IsNullOrWhiteSpace(session.RemainingText))
+                parts.Add(session.RemainingText);
+            metrics.Text = string.Join(" · ", parts);
+
+            status.Text = session.HasError ? session.ErrorMessage
+                : session.IsFinished ? (session.IsCanceled ? "已取消安装" : "安装完成")
+                : session.IsCanceling ? "正在取消…"
+                : session.StepText;
+
+            status.Foreground = session.HasError ? theme.Danger
+                : session.IsFinished && !session.IsCanceled ? theme.Success
+                : theme.TextTertiary;
+
+            cancel.IsVisible = session.CanCancel;
+            close.IsVisible = session.IsFinished;
+            openFolder.IsVisible = session.IsFinished && !session.IsCanceled;
+
+            SyncFiles();
+            SyncSteps();
+        }
+
+        session.PropertyChanged += OnSessionChanged;
+
+        void OnSessionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+            => Ui.Post(SyncAll);
+
+        popup.Closed += () => session.PropertyChanged -= OnSessionChanged;
+
+        SyncAll();
+    }
+
+    public void ShowWelcome()
+    {
+        var theme = Theme.Current;
+        var stack = new StackPanel { Spacing = 12 };
+
+        stack.Add(new TextBlock("欢迎使用 Vibrantbit 启动器", theme.FontTitle, bold: true));
+        stack.Add(new TextBlock(
+            "第一次启动需要准备两件事：一个游戏版本、一个可用的 Java。"
+            + "进入「版本」页可以安装游戏；「设置 → 游戏」可以指定 Java 路径，"
+            + "也可以让启动器在启动时自动准备。", theme.FontBody)
+        {
+            Foreground = theme.TextSecondary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 460
+        });
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+
+        var card = new Border(stack, 28, 16)
+        {
+            Material = GlassSpec.Overlay(),
+            Background = theme.OverlaySurface.WithAlpha(170),
+            BorderBrush = theme.Hairline,
+            BorderThickness = new Thickness(1),
+            MaxWidth = 540,
+            HorizontalAlignment = HAlign.Center,
+            VerticalAlignment = VAlign.Center
+        };
+
+        var popup = new Popup
+        {
+            Child = card,
+            Placement = Placement.Center,
+            Scrim = theme.Scrim,
+            LightDismiss = false,
+            CornerRadius = 16,
+            EdgePadding = 24
+        };
+
+        void Finish(bool goVersions)
+        {
+            SettingsService.Current.IsFirstRun = false;
+            SettingsService.Save();
+            App.ClosePopup(popup);
+
+            if (goVersions)
+                ShowPage("versions");
+        }
+
+        actions.Add(new Button("以后再说", ButtonKind.Standard) { MinWidth = 100 }.Tap(() => Finish(false)));
+        actions.Add(new Button("安装游戏版本", ButtonKind.Primary) { MinWidth = 120, Bold = true }
+            .Tap(() => Finish(true)));
+        stack.Add(actions);
+
+        App.ShowPopup(popup);
+    }
+
+    /// <summary>实例工具箱：目录、备份、导出三个最常用的入口。</summary>
+    public void ShowInstanceTools(string version)
+    {
+        var folder = Path.Combine(SettingsService.ResolveMinecraftFolder(), "versions", version);
+
+        Dialog.Show(
+            $"实例工具 · {version}",
+            $"游戏目录：{folder}",
+            result => { },
+            new DialogButton("打开目录", DialogResult.Secondary, ButtonKind.Standard, () => ShellActions.OpenFolder(folder)),
+            new DialogButton("关闭", DialogResult.Cancel, ButtonKind.Standard));
+    }
+
+    /// <summary>补全资源：列出问题并提供一键修复。</summary>
+    public void ShowAssetRepair(IntegrityReport integrity)
+    {
+        var lines = string.Join("\n", integrity.Issues.Select(i => $"{i.Title} ×{i.Count}"));
+
+        Dialog.Show(
+            "实例文件不完整",
+            string.IsNullOrWhiteSpace(lines) ? integrity.Summary() : lines,
+            result =>
+            {
+                if (result != DialogResult.Primary)
+                    return;
+
+                _ = Task.Run(async () =>
+                {
+                    var summary = await AssetRepairService.RepairAsync(integrity);
+                    AppServices.Notifications?.Success(summary, "补全完成");
+                });
+            },
+            new DialogButton("取消", DialogResult.Cancel, ButtonKind.Standard),
+            new DialogButton("开始修复", DialogResult.Primary, ButtonKind.Primary));
+    }
+
+    /// <summary>
+    /// 有新版时弹出更新卡：显示版本与说明，用户点「下载并安装」后
+    /// 走三条线路下载 → 校 sha256 → 交给外部脚本替换。
+    /// </summary>
+    public void ShowUpdate(ReleaseInfo latest)
+    {
+        var theme = Theme.Current;
+        var asset = UpdateService.PickAssetForCurrentPlatform(latest);
+
+        var body = latest.Body;
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Add(new TextBlock($"发现新版本 {latest.TagName}", theme.FontSubtitle, bold: true));
+        stack.Add(new TextBlock($"当前版本 {UpdateService.CurrentVersion}", 12) { Foreground = theme.TextTertiary });
+
+        if (asset is null)
+            stack.Add(new TextBlock("这次发布里没有匹配当前系统的安装包，只能打开下载页手动处理。", theme.FontBody)
+            {
+                Foreground = theme.Danger,
+                Wrap = TextWrap.Wrap,
+                MaxWidth = 420
+            });
+        else
+            stack.Add(new TextBlock($"安装包：{asset.Name}", 12) { Foreground = theme.TextSecondary });
+
+        // 更新说明动辄上千字，以前是截到 600 字硬塞进卡片，卡片还是会被撑到超出屏幕。
+        // 固定高度 + 滚动：卡片尺寸稳定，说明再长也只在这里面滚。
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            stack.Add(new ScrollViewer
+            {
+                Height = 200,
+                ShowScrollBar = true,
+                Child = new TextBlock(body, 12)
+                {
+                    Foreground = theme.TextSecondary,
+                    Wrap = TextWrap.Wrap,
+                    MaxWidth = 420
+                }
+            });
+        }
+
+        var status = new TextBlock(string.Empty, 12) { Foreground = theme.TextTertiary };
+        var progress = new ProgressBar { Height = 6, Value = 0, IsVisible = false };
+        stack.Add(progress);
+        stack.Add(status);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HAlign.Right,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+
+        Popup? popup = null;
+
+        void Close()
+        {
+            if (popup is not null)
+                Application.Current?.ClosePopup(popup);
+        }
+
+        actions.Add(new Button("稍后", ButtonKind.Standard) { MinWidth = 84 }.Tap(Close));
+        actions.Add(new Button("打开发布页", ButtonKind.Standard) { MinWidth = 104 }
+            .Tap(() => ShellActions.OpenUrl(latest.HtmlUrl)));
+
+        var install = new Button("下载并安装", ButtonKind.Primary) { MinWidth = 120, Bold = true };
+        actions.Add(install);
+        stack.Add(actions);
+
+        var card = new Border(stack, 26, 16)
+        {
+            Material = GlassSpec.Overlay(),
+            Background = theme.OverlaySurface.WithAlpha(170),
+            BorderBrush = theme.Hairline,
+            BorderThickness = new Thickness(1),
+            Width = 460,
+            HorizontalAlignment = HAlign.Center,
+            VerticalAlignment = VAlign.Center
+        };
+
+        popup = new Popup
+        {
+            Child = card,
+            Placement = Placement.Center,
+            Scrim = theme.Scrim,
+            LightDismiss = false,
+            CornerRadius = 14,
+            EdgePadding = 24
+        };
+
+        install.Click += () =>
+        {
+            if (asset is null)
+            {
+                ShellActions.OpenUrl(latest.HtmlUrl);
+                return;
+            }
+
+            install.IsEnabled = false;
+            progress.IsVisible = true;
+            _ = RunUpdateAsync(latest, asset, progress, status, Close);
+        };
+
+        Application.Current?.ShowPopup(popup);
+    }
+
+    private static async Task RunUpdateAsync(
+        ReleaseInfo latest,
+        ReleaseAsset asset,
+        ProgressBar progress,
+        TextBlock status,
+        Action close)
+    {
+        try
+        {
+            var folder = UpdateService.ResolveDownloadFolder();
+            Directory.CreateDirectory(folder);
+            var target = Path.Combine(folder, asset.Name);
+
+            Ui.Post(() => status.Text = "正在连接下载线路…");
+
+            var candidates = UpdateService.BuildCandidates(asset, UpdateSourceChannel.ProxyV4);
+            var item = new DownloadItem(candidates[0], target, DisplayName: asset.Name);
+
+            await FileDownloader.DownloadAsync(
+                item,
+                onProgress: (received, total) =>
+                {
+                    if (total <= 0)
+                        return;
+
+                    var percent = Math.Clamp(received * 100d / total, 0, 100);
+                    Ui.Post(() => progress.Value = percent);
+                },
+                chunkCount: 8,
+                extraSources: candidates.Skip(1).ToList());
+
+            Ui.Post(() => status.Text = "正在校验安装包…");
+
+            if (!string.IsNullOrWhiteSpace(asset.Sha256))
+            {
+                var verify = await UpdateService.VerifySha256Async(target, asset.Sha256);
+                if (verify is not null)
+                {
+                    try { File.Delete(target); } catch { /* 删不掉也不影响下次 */ }
+                    Ui.Post(() => status.Text = verify);
+                    Ui.Post(() => progress.Foreground = Theme.Current.Danger);
+                    return;
+                }
+            }
+
+            Ui.Post(() => status.Text = "正在替换程序文件…");
+
+            var error = await UpdateInstaller.InstallAsync(target, latest.TagName);
+            if (error is not null)
+            {
+                Ui.Post(() => status.Text = error);
+                return;
+            }
+
+            // 替换脚本会等本进程退出后再动手，这里只需要干净地关掉。
+            Ui.Post(close);
+            Ui.Post(() => AppLifetime.Shutdown());
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Error(ex, "自动更新失败");
+            Ui.Post(() => status.Text = $"更新失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 安装联机模块：一个不挡人的进度浮层，装完自动关。
+    /// 返回的 Task 在安装结束（成功或失败）时完成，调用方据此刷新核心状态。
+    /// </summary>
+    public Task ShowInstallEasyTierAsync()
+    {
+        var completion = new TaskCompletionSource<bool>();
+        var theme = Theme.Current;
+
+        var status = new TextBlock("准备下载 EasyTier 核心…", theme.FontBody) { Foreground = theme.TextSecondary };
+        var progress = new ProgressBar { Height = 6, Value = 0 };
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Add(new TextBlock("安装联机模块", theme.FontSubtitle, bold: true));
+        stack.Add(new TextBlock(
+            $"将为当前平台下载 EasyTier 核心（{EasyTierService.ReleaseAssetName}），"
+            + "装好后才能创建或加入联机房间。", theme.FontBody)
+        {
+            Foreground = theme.TextSecondary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 400
+        });
+        stack.Add(progress);
+        stack.Add(status);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HAlign.Right,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+
+        Popup? popup = null;
+
+        void Close()
+        {
+            if (popup is not null)
+                Application.Current?.ClosePopup(popup);
+
+            completion.TrySetResult(true);
+        }
+
+        actions.Add(new Button("关闭", ButtonKind.Primary) { MinWidth = 84, Bold = true }.Tap(Close));
+        stack.Add(actions);
+
+        var card = new Border(stack, 24, 14)
+        {
+            Material = GlassSpec.Overlay(),
+            Background = theme.OverlaySurface.WithAlpha(170),
+            BorderBrush = theme.Hairline,
+            BorderThickness = new Thickness(1),
+            MaxWidth = 480,
+            MinWidth = 380,
+            HorizontalAlignment = HAlign.Center,
+            VerticalAlignment = VAlign.Center
+        };
+
+        popup = new Popup
+        {
+            Child = card,
+            Placement = Placement.Center,
+            Scrim = theme.Scrim,
+            LightDismiss = false,
+            CornerRadius = 14,
+            EdgePadding = 24
+        };
+
+        popup.Closed += () => completion.TrySetResult(true);
+        Application.Current?.ShowPopup(popup);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await EasyTierService.InstallCoreAsync(
+                    text => Ui.Post(() => status.Text = text),
+                    percent => Ui.Post(() => progress.Value = percent));
+
+                Ui.Post(Close);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Error(ex, "安装联机内核失败");
+                Ui.Post(() => status.Text = $"安装失败：{ex.Message}");
+                Ui.Post(() => status.Foreground = Theme.Current.Danger);
+            }
+        });
+
+        return completion.Task;
+    }
+
+    /// <summary>
+    /// 崩溃分析：自绘版的崩溃页还没搬过来，这里先给出「去哪儿看」的确定指引，
+    /// 比一个点了没反应的按钮有用。
+    /// </summary>
+    public void ShowCrashAnalysis(MinecraftLaunch.Base.Models.Game.MinecraftEntry entry)
+    {
+        var folder = Path.Combine(SettingsService.ResolveMinecraftFolder(), "versions", entry.Id, "crash-reports");
+
+        Dialog.Show(
+            "游戏崩溃了",
+            $"实例：{entry.Id}\n崩溃报告目录：{folder}\n\n"
+            + "常见原因按出现频率排：内存不够、模组之间冲突、Java 版本不匹配。"
+            + "报告里搜 «Caused by» 能看到第一处真正的报错。",
+            result =>
+            {
+                if (result == DialogResult.Primary)
+                    ShellActions.OpenFolder(Directory.Exists(folder) ? folder : SettingsService.ResolveMinecraftFolder());
+            },
+            new DialogButton("知道了", DialogResult.Cancel, ButtonKind.Standard),
+            new DialogButton("打开目录", DialogResult.Primary, ButtonKind.Primary));
+    }
+
+    /// <summary>
+    /// 配装码：粘贴一串分享码，从零装出一个完整实例。
+    ///
+    /// <para>
+    /// 单独给个入口而不是塞进工具箱：那条路要先有实例才能进，
+    /// 而刚拿到新电脑、一个版本都没装恰恰是最需要一键装好的时候。
+    /// </para>
+    /// </summary>
+    public void ShowLoadoutImport()
+    {
+        var theme = Theme.Current;
+        var completion = new TaskCompletionSource<bool>();
+
+        var box = new TextBox
+        {
+            PlaceholderText = "粘贴别人分享的配装码",
+            Height = 36
+        };
+
+        var status = new TextBlock("把配装码粘进来，点「开始添加」。", 12) { Foreground = theme.TextSecondary };
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Add(new TextBlock("用配装码添加实例", theme.FontSubtitle, bold: true));
+        stack.Add(new TextBlock("会自动装好对应的游戏版本、加载器与模组，装完在「启动」页就能选到。", 12)
+        {
+            Foreground = theme.TextTertiary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 420
+        });
+        stack.Add(box);
+        stack.Add(status);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HAlign.Right,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+
+        Popup? popup = null;
+        var busy = false;
+
+        void Close()
+        {
+            if (popup is not null)
+                Application.Current?.ClosePopup(popup);
+
+            completion.TrySetResult(true);
+        }
+
+        actions.Add(new Button("关闭", ButtonKind.Standard) { MinWidth = 84 }.Tap(Close));
+
+        var import = new Button("开始添加", ButtonKind.Primary) { MinWidth = 100, Bold = true };
+        actions.Add(import);
+        stack.Add(actions);
+
+        import.Click += async () =>
+        {
+            if (busy)
+                return;
+
+            var code = (box.Text ?? string.Empty).Trim();
+            if (code.Length == 0)
+            {
+                status.Text = "先把配装码粘进来。";
+                return;
+            }
+
+            LoadoutManifest manifest;
+            try
+            {
+                manifest = LoadoutShareService.Decode(code);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "配装码解析失败");
+                status.Text = "这个码读不出来：" + ex.Message;
+                return;
+            }
+
+            busy = true;
+            import.IsEnabled = false;
+            box.IsEnabled = false;
+            status.Text = $"正在装 {manifest.Name}（{manifest.Minecraft} · {manifest.Loader}）…";
+
+            try
+            {
+                var instanceId = await LoadoutShareService.ImportAsNewInstanceAsync(manifest, "配装码");
+
+                if (!string.IsNullOrEmpty(instanceId))
+                {
+                    status.Text = $"已装好实例「{instanceId}」，关了这层就能在启动页选中它。";
+                    AppServices.Notifications?.Success($"已添加实例 {instanceId}", "配装码");
+
+                    // 装完直接刷新启动页的列表，省得用户还要点一次重新扫描
+                    AppServices.Launch.LoadCommand.Execute(null);
+                    import.IsEnabled = false;
+                    box.IsEnabled = true;
+                    busy = false;
+                    return;
+                }
+
+                status.Text = "这次没装成，稍后再试一次。";
+                import.IsEnabled = true;
+                import.Text = "重试";
+                box.IsEnabled = true;
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Error(ex, "按配装码添加实例失败");
+                status.Text = "添加失败：" + FriendlyError.Describe(ex);
+                import.IsEnabled = true;
+                import.Text = "重试";
+                box.IsEnabled = true;
+            }
+            finally
+            {
+                busy = false;
+            }
+        };
+
+        var card = new Border(stack, 26, 16)
+        {
+            Material = GlassSpec.Overlay(),
+            Background = theme.OverlaySurface.WithAlpha(170),
+            BorderBrush = theme.Hairline,
+            BorderThickness = new Thickness(1),
+            MaxWidth = 520,
+            MinWidth = 440,
+            HorizontalAlignment = HAlign.Center,
+            VerticalAlignment = VAlign.Center
+        };
+
+        popup = new Popup
+        {
+            Child = card,
+            Placement = Placement.Center,
+            Scrim = theme.Scrim,
+            LightDismiss = false,
+            CornerRadius = 14,
+            EdgePadding = 24
+        };
+
+        popup.Closed += () => completion.TrySetResult(true);
+        Application.Current?.ShowPopup(popup);
+    }
+
+    /// <summary>
+    /// 皮肤管理：预览当前皮肤、换一张本地图片、或恢复默认。
+    /// 返回 true 表示皮肤被改过，调用方需要刷新头像。
+    /// </summary>
+    /// <summary>换肤弹窗打开前补齐正面立绘：没换过皮肤的账户也要有张预览。</summary>
+    private static void EnsureFrontView(string uuid)
+    {
+        try
+        {
+            if (File.Exists(SkinService.FrontViewPath(uuid)))
+                return;
+
+            var full = SkinService.FullSkinPath(uuid);
+            var bytes = File.Exists(full) ? File.ReadAllBytes(full) : SkinService.TryReadDefaultSteveSkin();
+            if (bytes is not null)
+                SkinService.SaveFrontView(uuid, bytes);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "生成皮肤预览失败");
+        }
+    }
+
+    public Task<bool> ShowSkinManagerAsync(Account account, string type, string? uuid, string displayName)
+    {
+        if (string.IsNullOrEmpty(uuid))
+            return Task.FromResult(false);
+
+        var completion = new TaskCompletionSource<bool>();
+        var theme = Theme.Current;
+        var changed = false;
+
+        // 正面立绘是「换肤时才顺手生成」的派生文件：没换过皮肤的账户进来时它并不存在，
+        // 预览就会是一片空白。打开弹窗前先按现有完整皮肤（没有就用内置 Steve）补一次。
+        EnsureFrontView(uuid);
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Add(new TextBlock($"皮肤 · {displayName}", theme.FontSubtitle, bold: true));
+        stack.Add(new TextBlock($"账户类型：{type}", 12) { Foreground = theme.TextTertiary });
+
+        var preview = new Image
+        {
+            SourcePath = SkinService.FrontViewPath(uuid),
+            Width = 96,
+            Height = 192,
+            Stretch = ImageStretch.Uniform
+        };
+
+        stack.Add(new Border(preview, 14, 10)
+        {
+            Background = theme.Sunken,
+            HorizontalAlignment = HAlign.Left
+        });
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+
+        Popup? popup = null;
+
+        void Close()
+        {
+            if (popup is not null)
+                Application.Current?.ClosePopup(popup);
+
+            completion.TrySetResult(changed);
+        }
+
+        void RefreshPreview()
+        {
+            preview.SourcePath = null;
+            preview.SourcePath = SkinService.FrontViewPath(uuid);
+        }
+
+        actions.Add(new Button("选择图片…", ButtonKind.Standard) { MinWidth = 104 }.Tap(async () =>
+        {
+            var path = AppServices.FilePicker is { } picker
+                ? await picker.PickFileAsync("选择皮肤图片", "png")
+                : null;
+
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+
+            var (valid, error) = SkinService.ValidateSkinFile(path);
+            if (!valid)
+            {
+                AppServices.Notifications?.Warning(error, "皮肤不可用");
+                return;
+            }
+
+            SkinService.SaveLocalSkin(uuid, await File.ReadAllBytesAsync(path));
+            changed = true;
+            RefreshPreview();
+            AppServices.Notifications?.Success("皮肤已更新", "成功");
+        }));
+
+        actions.Add(new Button("恢复默认", ButtonKind.Standard) { MinWidth = 96 }.Tap(() =>
+        {
+            if (SkinService.RestoreDefaultSkin(uuid))
+            {
+                changed = true;
+                RefreshPreview();
+            }
+        }));
+
+        actions.Add(new Button("关闭", ButtonKind.Primary) { MinWidth = 84, Bold = true }.Tap(Close));
+
+        stack.Add(actions);
+
+        var card = new Border(stack, 26, 16)
+        {
+            Material = GlassSpec.Overlay(),
+            Background = theme.OverlaySurface.WithAlpha(170),
+            BorderBrush = theme.Hairline,
+            BorderThickness = new Thickness(1),
+            MaxWidth = 520,
+            HorizontalAlignment = HAlign.Center,
+            VerticalAlignment = VAlign.Center
+        };
+
+        popup = new Popup
+        {
+            Child = card,
+            Placement = Placement.Center,
+            Scrim = theme.Scrim,
+            LightDismiss = false,
+            CornerRadius = 14,
+            EdgePadding = 24
+        };
+
+        popup.Closed += () => completion.TrySetResult(changed);
+        Application.Current?.ShowPopup(popup);
+
+        return completion.Task;
+    }
+}
+
+/// <summary>页面基类。每页一棵树，来回切换时重建。</summary>
+public abstract class ShellPage
+{
+    public Element Root { get; protected set; } = null!;
+
+    public virtual void OnShown() { }
+
+    public virtual void OnHidden() { }
+
+    /// <summary>加载本页的 XAML（嵌入资源），并把主题 token 刷上去。</summary>
+    protected void Load(string suffix, object? dataContext = null)
+    {
+        Root = Xaml.LoadResource(GetType().Assembly, suffix, this, dataContext);
+        ThemePainter.Apply(Root);
+    }
+
+    protected T Find<T>(string name) where T : class
+        => Xaml.Find<T>(Root, name) ?? throw new InvalidOperationException($"XAML 里没有 {name}");
+}
+
+internal static class ButtonTapExtensions
+{
+    public static Button Tap(this Button button, Action action)
+    {
+        button.Click += action;
+        return button;
+    }
+}

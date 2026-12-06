@@ -1,0 +1,14 @@
+global using System;
+global using System.Collections.Generic;
+global using System.IO;
+global using System.Linq;
+global using System.Threading;
+global using System.Threading.Tasks;
+global using CommunityToolkit.Mvvm.ComponentModel;
+global using CommunityToolkit.Mvvm.Input;
+global using MinecraftLaunch;
+global using MinecraftLaunch.Components.Installer;
+global using MinecraftLaunch.Components.Parser;
+global using Vibrant.UI;
+global using Vibrant.UI.Fluent;
+global using VibrantbitLauncher.Services;

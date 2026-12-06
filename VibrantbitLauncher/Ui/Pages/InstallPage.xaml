@@ -1,0 +1,147 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+    <RowDefinition Height="Auto" />
+  </Grid.RowDefinitions>
+
+  <!--  标题与操作按钮  -->
+  <Grid Grid.Row="0" Margin="0,0,0,16">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
+
+    <Button Grid.Column="0" Margin="0,0,14,0" VerticalAlignment="Center" Classes="subtle"
+            Text="返回" IconData="M15 5 L8 12 L15 19" Click="OnBack" />
+
+    <TextBlock x:Name="TitleText" Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center"
+               Classes="display" Text="安装版本" Wrap="Wrap" />
+
+    <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="10">
+      <Button x:Name="InstallButton" Padding="24,10" Classes="primary"
+              Text="安装" IconData="M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4 19 H20" Click="OnInstall" />
+      <Button x:Name="RefreshButton" Padding="24,10"
+              Text="刷新" IconData="M20 12 A8 8 0 1 1 17.7 6.3 M20 4 V9 H15" Click="OnRefresh" />
+    </StackPanel>
+  </Grid>
+
+  <!--  四个加载器：2x2，四张卡片自动等高等宽  -->
+  <Grid Grid.Row="1">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="*" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <!--  Forge  -->
+    <Border x:Name="ForgeCard" Grid.Row="0" Grid.Column="0" Margin="0,0,8,8" Padding="16,12" Classes="card">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
+          <CheckBox x:Name="CheckForge" VerticalAlignment="Center" />
+          <TextBlock Classes="subtitle" VerticalAlignment="Center" Text="Forge" />
+          <TextBlock x:Name="ForgeCount" Classes="caption" VerticalAlignment="Center" Text="" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" Margin="0,8,0,0">
+          <ListView x:Name="ForgeList" ItemHeight="34" Spacing="1" Padding="0" />
+          <TextBlock x:Name="ForgeEmpty" Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Align="Center" Wrap="Wrap" IsVisible="False" Text="该版本暂无可用版本" />
+        </Grid>
+      </Grid>
+    </Border>
+
+    <!--  Fabric  -->
+    <Border x:Name="FabricCard" Grid.Row="0" Grid.Column="1" Margin="8,0,0,8" Padding="16,12" Classes="card">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
+          <CheckBox x:Name="CheckFabric" VerticalAlignment="Center" />
+          <TextBlock Classes="subtitle" VerticalAlignment="Center" Text="Fabric" />
+          <TextBlock x:Name="FabricCount" Classes="caption" VerticalAlignment="Center" Text="" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" Margin="0,8,0,0">
+          <ListView x:Name="FabricList" ItemHeight="34" Spacing="1" Padding="0" />
+          <TextBlock x:Name="FabricEmpty" Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Align="Center" Wrap="Wrap" IsVisible="False" Text="该版本暂无可用版本" />
+        </Grid>
+      </Grid>
+    </Border>
+
+    <!--  NeoForge  -->
+    <Border x:Name="NeoforgeCard" Grid.Row="1" Grid.Column="0" Margin="0,8,8,0" Padding="16,12" Classes="card">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
+          <CheckBox x:Name="CheckNeoforge" VerticalAlignment="Center" />
+          <TextBlock Classes="subtitle" VerticalAlignment="Center" Text="NeoForge" />
+          <TextBlock x:Name="NeoforgeCount" Classes="caption" VerticalAlignment="Center" Text="" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" Margin="0,8,0,0">
+          <ListView x:Name="NeoforgeList" ItemHeight="34" Spacing="1" Padding="0" />
+          <TextBlock x:Name="NeoforgeEmpty" Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Align="Center" Wrap="Wrap" IsVisible="False" Text="该版本暂无可用版本" />
+        </Grid>
+      </Grid>
+    </Border>
+
+    <!--  Quilt  -->
+    <Border x:Name="QuiltCard" Grid.Row="1" Grid.Column="1" Margin="8,8,0,0" Padding="16,12" Classes="card">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
+          <CheckBox x:Name="CheckQuilt" VerticalAlignment="Center" />
+          <TextBlock Classes="subtitle" VerticalAlignment="Center" Text="Quilt" />
+          <TextBlock x:Name="QuiltCount" Classes="caption" VerticalAlignment="Center" Text="" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" Margin="0,8,0,0">
+          <ListView x:Name="QuiltList" ItemHeight="34" Spacing="1" Padding="0" />
+          <TextBlock x:Name="QuiltEmpty" Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     Align="Center" Wrap="Wrap" IsVisible="False" Text="该版本暂无可用版本" />
+        </Grid>
+      </Grid>
+    </Border>
+  </Grid>
+
+  <!--  安装进度  -->
+  <Grid Grid.Row="2" Margin="0,16,0,0">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
+
+    <ProgressBar x:Name="InstallProgressBar" Grid.Column="0" Height="8" VerticalAlignment="Center"
+                 Minimum="0" Maximum="100" Value="0" />
+
+    <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+      <TextBlock x:Name="StepText" Classes="subtitle" Text="" Wrap="Wrap" />
+      <TextBlock x:Name="SpeedText" Classes="caption" Margin="0,2,0,0" Text="" Wrap="Wrap" />
+    </StackPanel>
+  </Grid>
+</Grid>

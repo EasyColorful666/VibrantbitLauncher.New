@@ -1,0 +1,79 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+    <RowDefinition Height="Auto" />
+  </Grid.RowDefinitions>
+
+  <PageHeader Grid.Row="0" Title="模组" Subtitle="在 Modrinth 上按版本与加载器找模组">
+    <PageHeader.Actions>
+      <Button Text="刷新" IconData="M20 12 A8 8 0 1 1 17.7 6.3 M20 4 V9 H15" Classes="subtle" Click="OnRefresh" />
+    </PageHeader.Actions>
+  </PageHeader>
+
+  <!-- 搜索 + 筛选 -->
+  <StackPanel Grid.Row="1" Spacing="10" Margin="0,0,0,14">
+    <Grid ColumnSpacing="8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+
+      <TextBox x:Name="SearchBox" Grid.Column="0" Height="36" PlaceholderText="搜索模组名称或简介，回车搜索" />
+      <Button Grid.Column="1" Text="搜索" IconData="M11 11 A6 6 0 1 1 11 11.01 M16 16 L21 21" Classes="primary" Padding="16,8" Click="OnSearch" />
+      <TextBlock x:Name="CountText" Grid.Column="2" Text="" Classes="tertiary" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0" />
+    </Grid>
+
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <ComboBox x:Name="SourceCombo" Width="130" Placeholder="来源" />
+      <ComboBox x:Name="VersionCombo" Width="150" Placeholder="游戏版本" />
+      <ComboBox x:Name="LoaderCombo" Width="140" Placeholder="加载器" />
+      <ComboBox x:Name="SortCombo" Width="140" Placeholder="排序" />
+    </StackPanel>
+  </StackPanel>
+
+  <Grid Grid.Row="2">
+    <ListView x:Name="ModList" Height="440" ItemHeight="86" Spacing="6" ShowScrollBar="True">
+      <ListView.ItemTemplate>
+        <DataTemplate>
+          <Border Classes="card" Padding="14,12">
+            <Grid ColumnSpacing="12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <Border Grid.Column="0" Width="44" Height="44" Classes="sunken" CornerRadius="8" VerticalAlignment="Center">
+                <Image SourcePath="{Binding IconPath}" Stretch="Uniform" />
+              </Border>
+
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="{Binding Name}" FontSize="14" Bold="True" />
+                  <TextBlock Text="{Binding Author}" Classes="tertiary" FontSize="12" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="{Binding DisplayDescription}" Classes="tertiary" FontSize="12" />
+              </StackPanel>
+
+              <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="4">
+                <TextBlock Text="{Binding Downloads}" Classes="tertiary" FontSize="11" HorizontalAlignment="Right" />
+                <Button Text="查看文件" Classes="subtle" Padding="12,6" Click="OnOpenProject" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ListView.ItemTemplate>
+    </ListView>
+
+    <TextBlock x:Name="ErrorText" Text="" Classes="danger" MaxWidth="420" Wrap="Wrap"
+               HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="False" />
+  </Grid>
+
+  <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+    <Button Text="加载更多" Padding="16,8" Click="OnLoadMore" />
+    <TextBlock x:Name="LoadingText" Text="" Classes="tertiary" FontSize="12" VerticalAlignment="Center" />
+  </StackPanel>
+</Grid>

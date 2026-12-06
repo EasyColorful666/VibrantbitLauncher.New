@@ -1,0 +1,76 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+
+  <PageHeader Grid.Row="0" Title="下载任务" Subtitle="查看安装与下载进度，或前往下载中心添加新任务">
+    <PageHeader.Actions>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Text="下载游戏版本" IconData="M12 3 A9 9 0 1 1 11.99 3 M3.5 12 H20.5 M12 3 C8 7 8 17 12 21 C16 17 16 7 12 3"
+                Classes="standard" Click="OnGoVersionDownload" />
+        <Button Text="下载模组资源" IconData="M4 4 H11 V11 H4 Z M13 4 H20 V11 H13 Z M4 13 H11 V20 H4 Z M16.5 12.5 V20 M12.5 16.25 H20.5"
+                Classes="standard" Click="OnGoModDownload" />
+        <Button Text="清空已完成" IconData="M5 7 H19 M9 7 V4.5 H15 V7 M7.5 7 L8.5 20 H15.5 L16.5 7"
+                Classes="subtle" Click="OnClearCompleted" />
+      </StackPanel>
+    </PageHeader.Actions>
+  </PageHeader>
+
+  <Grid Grid.Row="1">
+    <TextBlock x:Name="emptyText" Classes="secondary" HorizontalAlignment="Center" VerticalAlignment="Center"
+               IsVisible="False" Text="暂无下载任务" />
+
+    <ListView x:Name="taskList" ItemHeight="98" Spacing="8" Padding="0">
+      <ListView.ItemTemplate>
+        <DataTemplate>
+          <Border Classes="card" Padding="16,12">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <StackPanel Grid.Column="0">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Border Padding="6,2" Classes="accent-soft">
+                    <TextBlock Classes="caption" Text="{Binding TypeDisplay}" />
+                  </Border>
+                  <TextBlock Classes="subtitle" VerticalAlignment="Center" Text="{Binding Name}" />
+                </StackPanel>
+
+                <ProgressBar Margin="0,10,16,4" Height="6" Minimum="0" Maximum="100"
+                             Value="{Binding Progress}" />
+
+                <Grid Margin="0,2,16,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+
+                  <TextBlock Grid.Column="0" Classes="caption" Text="{Binding StatusText}" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                    <TextBlock Classes="caption" Text="{Binding Progress, StringFormat={}{0:0}%}" />
+                    <TextBlock Classes="caption" Text="{Binding Speed}" />
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+
+              <!--  进行中给「查看详情」，已结束给「移除」  -->
+              <StackPanel Grid.Column="1" VerticalAlignment="Top" Orientation="Horizontal" Spacing="8">
+                <Button Width="32" Height="32" Padding="0" Classes="subtle"
+                        IconData="M9 5 L16 12 L9 19" IsVisible="{Binding IsActive}"
+                        Click="OnViewDetail" />
+                <Button Width="32" Height="32" Padding="0" Classes="subtle"
+                        IconData="M6 6 L18 18 M18 6 L6 18" IsVisible="{Binding IsActive, Converter=Not}"
+                        Click="OnRemove" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ListView.ItemTemplate>
+    </ListView>
+  </Grid>
+</Grid>

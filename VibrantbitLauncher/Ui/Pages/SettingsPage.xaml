@@ -1,0 +1,47 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <!--
+      ============================================================================
+      设置
+      ============================================================================
+
+          左栏：搜索 + 六个分类（通用 / 游戏 / 外观 / 网络 / 高级 / 关于）
+          右栏：当前分类的分组卡片，一卡多行；搜索时右栏换成"筛出来的行"
+
+      条目本身在 SettingsPage.cs 里按数据表现场生成 —— 一行要么读配置、要么写配置，
+      六十多行各写一段 XAML 既抄不出差异，也没法做搜索。版式仍然是原版那一套：
+      分组小标题（弱一档的 caption）+ 一卡多行的设置卡 + 行间 1px 分隔线。
+  -->
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+
+  <PageHeader Grid.Row="0" Title="设置"
+              Subtitle="改完即时生效；账户、密钥与路径不会被「恢复默认」清掉" />
+
+  <Grid Grid.Row="1" Margin="0,16,0,0" ColumnSpacing="28">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="196" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <!--
+        左栏：搜索 + 分类。整块包成一张液态磨砂玻璃卡片 ——
+        搜索框和分类项都"放"在这块料上，而不是直接浮在纸面上。
+        玻璃材质在 ThemePainter 的 glassCard 类里（磨砂 + 上亮下暗 + 边缘亮线 + 轻投影）。
+    -->
+    <Border Grid.Column="0" Classes="glassCard" Padding="12" VerticalAlignment="Top">
+      <StackPanel Spacing="10">
+        <TextBox x:Name="SearchBox" Height="34" PlaceholderText="搜索设置" />
+        <ListView x:Name="CategoryList" ItemHeight="38" Spacing="2" ShowScrollBar="False" />
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer Grid.Column="1" ShowScrollBar="True">
+      <StackPanel x:Name="SectionHost" Spacing="18" MaxWidth="860" HorizontalAlignment="Left" Margin="0,0,14,0" />
+    </ScrollViewer>
+  </Grid>
+</Grid>

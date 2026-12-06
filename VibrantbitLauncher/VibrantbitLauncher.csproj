@@ -1,0 +1,208 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>VibrantbitLauncher</RootNamespace>
+    <AssemblyName>VibrantbitLauncher</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
+    <Version>1.0.14.0</Version>
+    <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
+    <Copyright>Copyright (C) 2026 EasyColorful666</Copyright>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+    <!-- 界面是自绘的：没有任何 XAML 编译器，.xaml 全部作为嵌入资源在运行期解析。 -->
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+
+    <!--
+      ===== 单文件发布 =====
+      依赖框架（SelfContained=false）：玩家机器上装 .NET 10 桌面运行时即可，包体小一半。
+      压缩内嵌：单文件里的托管程序集默认不压，开了大约能省 30~40%。
+      IncludeNativeLibrariesForSelfExtract：SkiaSharp 的原生库必须一起塞进去，
+      否则单文件跑起来会找不到 libSkiaSharp.dll。
+    -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <IncludeAllContentForSelfExtract>false</IncludeAllContentForSelfExtract>
+
+    <!-- 只要中英两种语言资源，其余卫星程序集全部丢掉。 -->
+    <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
+
+    <!-- 发布包里不带调试符号 / XML 文档。 -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <ErrorOnDuplicatePublishOutputFiles>false</ErrorOnDuplicatePublishOutputFiles>
+    <PublishTrimmed>False</PublishTrimmed>
+  </PropertyGroup>
+
+  <!-- 发布目录里只留 exe：框架项目的 pdb 会被一起复制过来，交付时用不上。 -->
+  <Target Name="StripSymbolsFromPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <PublishedPdb Include="$(PublishDir)*.pdb" />
+    </ItemGroup>
+    <Delete Files="@(PublishedPdb)" />
+  </Target>
+
+  <!--
+    发布目录 / 单文件里只留「自己 + 载荷」。
+
+    坑在这里：把 @(ReferenceCopyLocalPaths) 清空是没用的 —— 发布阶段
+    _ComputeResolvedCopyLocalPublishAssets 会从 NuGet 资产重新解析一遍，
+    十四个依赖 dll 与 libSkiaSharp 又原样回到 @(ResolvedFileToPublish)（实测 RCLP=2 但 PUBLISH=18）。
+    所以只能在 ComputeResolvedFilesToPublishList 之后按文件名从 ResolvedFileToPublish 里摘。
+    留下的只有：apphost、VibrantbitLauncher.dll（payload.bin 嵌在它里面）、
+    deps.json 与 runtimeconfig.json（这两个由后面的 GeneratePublishDependencyFile 自己补进来）。
+
+    顺带按文件名 / 扩展名清掉两类无用东西：
+
+    1) 上游包误带的测试框架
+       MinecraftLaunch.Base 的 nuspec 把 xunit / Microsoft.NET.Test.Sdk /
+       Microsoft.CodeCoverage 写成了运行时依赖，于是 xunit.v3.*、Microsoft.TestPlatform.*、
+       Microsoft.VisualStudio.TestPlatform.*、testhost.dll 全被塞进包里（约 3 MB）。
+
+    2) 调试器 / 转储分析组件（mscordaccore / mscordbi / DiaSymReader）
+       只在「VS 附加到进程」「dotnet-dump 分析转储」时才加载。
+       副作用：发布版无法再被附加调试，开发调试请用 dotnet build 的产物。
+  -->
+  <Target Name="TrimPublishPayload" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="CollectPayloadInputs">
+    <ItemGroup>
+      <_PayloadAssembly Include="@(PayloadEntry)" Condition="'%(Kind)' != 'asset'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_PayloadNameMap>;@(_PayloadAssembly->'%(EntryName)');</_PayloadNameMap>
+    </PropertyGroup>
+    <ItemGroup>
+      <!-- 已经打进 payload.bin 的：从发布列表摘掉，否则 exe 里存两份。 -->
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('$(_PayloadNameMap)').Contains(';%(Filename)%(Extension);'))" />
+
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="&#xA;            '%(Extension)' == '.pdb' or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('xunit.')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.TestPlatform')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.TestPlatform')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.CodeCoverage')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.CodeCoverage')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('mscordaccore')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('mscordbi')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.DiaSymReader')) or&#xA;            '%(Filename)' == 'testhost' or&#xA;            '%(Filename)' == 'System.Diagnostics.EventLog.Messages'" />
+    </ItemGroup>
+  </Target>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Downloader" Version="5.10.1" />
+    <PackageReference Include="MinecraftLaunch" Version="4.0.7" />
+    <PackageReference Include="MinecraftLaunch.Base" Version="1.1.19" />
+    <PackageReference Include="Serilog" Version="4.4.0" />
+    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="SkiaSharp" Version="3.119.1" />
+    <!-- 原生库按 RID 二选一：两边都引会让发布清单里混进另一种平台的文件。 -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.1"
+                      Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('win-'))" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.1"
+                      Condition="$(RuntimeIdentifier.StartsWith('linux-'))" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VibrantUI\Vibrant.UI\Vibrant.UI.csproj" />
+    <ProjectReference Include="..\VibrantUI\Vibrant.UI.Fluent\Vibrant.UI.Fluent.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 界面：运行期由 Vibrant.UI 的解析器物化，所以只当资源带上。 -->
+    <EmbeddedResource Include="Ui\**\*.xaml" />
+    <None Include="Ui\**\*.xaml" />
+  </ItemGroup>
+
+  <!--
+    ===== 压缩载荷 =====
+
+    框架依赖的单文件发布**不允许压缩**（NETSDK1176），libSkiaSharp（10.9 MB）、
+    中文字体与壁纸只能原样躺在 exe 里。这里自己压：编译前把「托管依赖 + 原生库 + Assets」
+    打成 payload.bin（Brotli）嵌进程序集，同时把它们从发布列表里摘掉，
+   运行时由 Core/Payload/Payload.cs 解开 —— 托管程序集从内存加载、原生库落缓存、资源按名字取流。
+
+    打包工具在 tools/PayloadPacker（独立小工程，不被引用、不进发布）。
+    payload.bin 的增量条件是「依赖 / 原生库 / 资源有没有变」，只改 .cs 不会重新打包。
+  -->
+  <PropertyGroup>
+    <!-- IntermediateOutputPath 在求值阶段还是空的（它由 Microsoft.Common.targets 定义），
+         这里用 MSBuildProjectExtensionsPath（= obj\），求值期就有值。 -->
+    <!-- 按「配置 + RID」分目录：dotnet publish -r linux-x64 会额外跑一次 Debug 子构建，
+         共用同一个 obj/payload.txt 时，Debug 那份（只有 12 条）会覆盖 Release 的 27 条，
+         结果 Linux 包里连第三方 dll 和 libSkiaSharp 都没有，只有 3 MB 的空壳。 -->
+    <PayloadDir>$(MSBuildProjectExtensionsPath)$(Configuration)\$(RuntimeIdentifier)\</PayloadDir>
+    <PayloadFile>$(PayloadDir)payload.bin</PayloadFile>
+    <PayloadListFile>$(PayloadDir)payload.txt</PayloadListFile>
+    <PayloadQuality Condition="'$(PayloadQuality)' == ''">11</PayloadQuality>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      icon.ico 继续由 ApplicationIcon 在编译期塞进 PE 头（窗口 / 任务栏用），
+      但**也要进载荷**：托盘图标是运行期按名字从资源里取的（Shell 的 SetupTray），
+      而开发构建不会把 Assets 复制到输出目录，只排掉的话托盘永远拿不到图标 ——
+      表现就是"托盘什么都不显示"，连日志都只有一行空白。67 KB，值。
+    -->
+    <PayloadAsset Include="Assets\**\*" />
+    <EmbeddedResource Include="$(PayloadFile)" LogicalName="payload.bin" />
+    <Compile Remove="tools\**" />
+    <None Remove="tools\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 资源只在载荷里有一份，输出目录不再复制（否则单文件旁边又多一个目录）。 -->
+    <None Update="Assets\**\*">
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </None>
+  </ItemGroup>
+
+  <Target Name="CollectPayloadInputs" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <!--
+        托管依赖：只收真正会被加载的程序集。排掉三类：
+        (1) 测试框架（MinecraftLaunch.Base 的 nuspec 误带进来的 xunit / TestPlatform）；
+        (2) 原生库 libSkiaSharp —— 它在 @(NativeCopyLocalItems) 里已经有一份，重复收白占 10 MB；
+        (3) 附属语言资源（.resources.dll）：界面只有中英两种。
+      -->
+      <PayloadEntry Include="@(ReferenceCopyLocalPaths)"
+                    Condition="'%(Extension)' == '.dll' and '%(Filename)' != 'libSkiaSharp' and '%(Filename)' != 'testhost' and !$([System.String]::Copy('%(Filename)').EndsWith('.resources')) and !$([System.String]::Copy('%(Filename)').StartsWith('xunit.')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.CodeCoverage')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.CodeCoverage'))">
+        <Kind>dll</Kind>
+        <EntryName>%(Filename)%(Extension)</EntryName>
+      </PayloadEntry>
+      <PayloadEntry Include="@(NativeCopyLocalItems)">
+        <Kind>native</Kind>
+        <EntryName>%(Filename)%(Extension)</EntryName>
+      </PayloadEntry>
+      <PayloadEntry Include="@(PayloadAsset)">
+        <Kind>asset</Kind>
+        <EntryName>Assets/%(RecursiveDir)%(Filename)%(Extension)</EntryName>
+      </PayloadEntry>
+    </ItemGroup>
+  </Target>
+
+  <!--
+    清单每次都写（内容没变就不动文件），再让打包目标把它算进增量条件：
+    只增删条目时文件的修改时间不会变，只看 @(PayloadEntry) 会把旧载荷当成"最新的"。
+  -->
+  <Target Name="WritePayloadList" AfterTargets="CollectPayloadInputs">
+    <WriteLinesToFile File="$(PayloadListFile)"
+                      Lines="@(PayloadEntry->'%(Kind)%09%(EntryName)%09%(FullPath)')"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="BuildPayload" BeforeTargets="CoreCompile" DependsOnTargets="WritePayloadList"
+          Inputs="$(PayloadListFile);@(PayloadEntry)" Outputs="$(PayloadFile)">
+    <MakeDir Directories="$(PayloadDir)" />
+    <Exec Command="dotnet run --project &quot;$(MSBuildProjectDirectory)\tools\PayloadPacker\PayloadPacker.csproj&quot; -c Release -- --out &quot;$(PayloadFile)&quot; --list &quot;$(PayloadListFile)&quot; --quality $(PayloadQuality)" />
+  </Target>
+
+</Project>

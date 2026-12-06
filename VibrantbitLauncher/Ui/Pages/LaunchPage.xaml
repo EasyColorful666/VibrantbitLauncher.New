@@ -1,0 +1,374 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <!--
+      ============================================================================
+      启动页 · Stage（左列表 / 右舞台）
+      ============================================================================
+
+          ┌───────────────┬──────────────────────────────────────┐
+          │ 全部实例       │ 当前实例                              │
+          │  · 实例 A      │ SkyFactory4            [ 启动游戏 ]    │
+          │  · 实例 B      │ [Minecraft] [1.21.1]                 │
+          │  · 实例 C      │ ─────────────────────────────        │
+          │               │ 6 个实例    占用 12.4 GB              │
+          │ [添加 ▾]       │ ─────────────────────────────        │
+          │               │ 运行环境：Java / 目录 / 外观           │
+          └───────────────┴──────────────────────────────────────┘
+
+      选择实例和启动游戏是同一件事的两步，放在同一屏的左右两侧；
+      「设置 Java、换目录」是低频操作，收进右栏一张卡里。
+  -->
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+
+  <PageHeader x:Name="pageHeader" Grid.Row="0" Title="启动" Subtitle="左边挑一个实例，右边直接开始游戏。">
+    <PageHeader.Actions>
+      <Button Text="重新扫描" Classes="subtle" Click="OnRefresh" />
+    </PageHeader.Actions>
+  </PageHeader>
+
+  <!--  ==================== 主体：左列表 + 右舞台  ====================  -->
+  <Grid x:Name="contentRoot" Grid.Row="2" MaxWidth="1440" HorizontalAlignment="Left">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="340" />
+    </Grid.ColumnDefinitions>
+
+    <!--  ── 左栏标题：全部实例 + 添加 ▾ ──  -->
+    <Grid x:Name="listHeader" Grid.Row="0" Grid.Column="0" Margin="2,0,0,10">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+
+      <TextBlock Grid.Column="0" Classes="sectionTitle" Text="全部实例" VerticalAlignment="Center" />
+
+      <!--
+          三种添加方式（模组 / 整合包 / 配装码）收进一个菜单：
+          原来在列表底下排了三行按钮，把左栏压得很满，也抢了列表的注意力。
+      -->
+      <Button x:Name="addButton" Grid.Column="1" Classes="subtle" Text="添加" Click="OnAddClick" />
+    </Grid>
+
+    <Grid x:Name="instanceColumn" Grid.Row="1" Grid.Column="0">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <Border x:Name="versionListCard" Grid.Row="0" Classes="card" Padding="6" VerticalAlignment="Stretch">
+        <ListView x:Name="launchList" ItemHeight="58" Spacing="1" ShowScrollBar="True" Padding="2">
+          <ListView.ItemTemplate>
+            <DataTemplate>
+              <Grid Height="56">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="4" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!--  选中指示条：2px 强调色竖条，靠代码在选中行上点亮  -->
+                <Border x:Name="selectionBar" Grid.Column="0" Width="2" Height="18"
+                        CornerRadius="999" HorizontalAlignment="Left" VerticalAlignment="Center" />
+
+                <Border Grid.Column="1" Width="32" Height="32" Margin="4,0,10,0"
+                        VerticalAlignment="Center"
+                        Classes="sunken" CornerRadius="8">
+                  <Image SourcePath="Assets/Grass_Block.png" Width="20" Height="20" Stretch="Uniform" />
+                </Border>
+
+                <StackPanel Grid.Column="2" Margin="0,0,8,0" VerticalAlignment="Center" Spacing="2">
+                  <TextBlock Classes="rowTitle" Text="{Binding Version}" />
+                  <TextBlock Classes="caption" Text="Minecraft" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ListView.ItemTemplate>
+        </ListView>
+      </Border>
+
+      <!--
+          空状态：一个实例都没有时，占的仍然是「列表卡」那一块地方 ——
+          版式不换，只把列表的位置换成三个创建入口。
+          空页面上唯一有价值的动作就是「装一个进来」，所以三种装法直接摊开；
+          它们不是"另一套页面"，是这套两栏版式里列表为空时的样子。
+      -->
+      <StackPanel x:Name="emptyGuide" Grid.Row="0" IsVisible="False"
+                  VerticalAlignment="Center" Margin="2,0" Spacing="0">
+        <TextBlock x:Name="emptyTitle" Classes="title" Text="还没有可用的游戏版本" />
+
+        <TextBlock x:Name="emptyHint" Margin="0,4,0,0" Classes="caption"
+                   Text="先装一个版本，或者用别人分享的配装一键还原。" />
+
+        <Grid Margin="0,16,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="12" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="12" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+
+          <Button Grid.Column="0" Classes="tile" Click="OnOpenDownloadClick">
+            <StackPanel Spacing="6">
+              <IconView IconData="M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4 19 H20" Size="20"
+                        HorizontalAlignment="Left" />
+              <TextBlock Classes="subtitle" Bold="True" Text="下载游戏" />
+              <TextBlock Classes="caption" Wrap="Wrap" Text="从官方源挑一个版本装上" />
+            </StackPanel>
+          </Button>
+
+          <Button Grid.Column="2" Classes="tile" Click="OnAddModpackClick">
+            <StackPanel Spacing="6">
+              <IconView IconData="M3 7 H10 L12 9 H21 V18 H3 Z" Size="20"
+                        HorizontalAlignment="Left" />
+              <TextBlock Classes="subtitle" Bold="True" Text="装整合包" />
+              <TextBlock Classes="caption" Wrap="Wrap" Text="一次装好整套模组" />
+            </StackPanel>
+          </Button>
+
+          <Button Grid.Column="4" Classes="tile" Click="OnLoadoutCodeClick">
+            <StackPanel Spacing="6">
+              <IconView IconData="M9 7 L4 12 L9 17 M15 7 L20 12 L15 17" Size="20"
+                        HorizontalAlignment="Left" />
+              <TextBlock Classes="subtitle" Bold="True" Text="用配装码" />
+              <TextBlock Classes="caption" Wrap="Wrap" Text="粘贴分享码一键还原" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </StackPanel>
+
+      <!--
+          操作条：启动是这一页的终点动作，版本设置 / 工具箱 / 配装码是它的三个旁支。
+          压在列表下方，和"选实例"在同一个竖列上：先在上面挑，最后在下面按。
+      -->
+      <StackPanel x:Name="launchActions" Grid.Row="1" Margin="0,16,0,0"
+                  Orientation="Horizontal" Spacing="8">
+        <Button Classes="launch" Click="OnLaunchClick" IconData="M8 5 L19 12 L8 19 Z" Text="启动游戏" />
+        <Button Classes="subtle" Text="版本设置" Click="OnVersionSettingsClick" />
+        <Button Classes="subtle" Text="工具箱" Click="OnToolsClick" />
+        <Button Classes="subtle" Text="配装码" Click="OnLoadoutCodeClick" />
+      </StackPanel>
+    </Grid>
+
+    <!--  ==================== 右栏：当前实例 + 运行环境  ====================  -->
+    <ScrollViewer x:Name="rightScroll" Grid.Row="1" Grid.Column="1" ShowScrollBar="True">
+      <StackPanel x:Name="rightStack" MaxWidth="820" HorizontalAlignment="Left">
+
+        <!--  ── 当前身份：先回答"我现在是谁" ──  -->
+        <Border x:Name="identityCard" Margin="0,0,0,16" Classes="group" Padding="18,16" MaxWidth="360"
+                HorizontalAlignment="Stretch">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!--  头像环：有账户是强调色，没账户退成一条灰线（亮着蓝圈却没人登录等于撒谎）  -->
+            <Border x:Name="avatarRing" Grid.Column="0" Width="64" Height="64" CornerRadius="999"
+                    BorderThickness="2" VerticalAlignment="Center">
+              <Image x:Name="avatarImage" Width="60" Height="60" CornerRadius="999"
+                     Stretch="UniformToFill"
+                     SourcePath="{Binding AccountAvatarPath}" />
+            </Border>
+
+            <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center" Spacing="3">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Border x:Name="presenceDot" Width="6" Height="6" CornerRadius="999" VerticalAlignment="Center" />
+                <TextBlock Classes="eyebrow" Text="当前身份" />
+              </StackPanel>
+
+              <TextBlock Classes="title" Text="{Binding AccountDisplayName}" />
+
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,3,0,0">
+                <Border Classes="chip" IsVisible="{Binding HasAccount}">
+                  <TextBlock Classes="caption" Text="{Binding AccountTypeText}" />
+                </Border>
+                <TextBlock Classes="caption" Text="{Binding AccountHintText}" VerticalAlignment="Center" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!--  ── 当前实例舞台 ──  -->
+        <Border x:Name="launchStage" Margin="0,0,0,16" Classes="hero" IsVisible="{Binding ShowLaunchCard}">
+          <StackPanel Spacing="0">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+
+              <TextBlock Grid.Column="0" Classes="eyebrow" Text="当前实例" />
+              <TextBlock x:Name="greetingText" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                         Classes="caption" Text="{Binding GreetingText}" IsVisible="{Binding ShowGreeting}" />
+            </Grid>
+
+            <TextBlock x:Name="stageVersion" Margin="0,2,0,0" Classes="display" Text="未选择实例" />
+
+            <StackPanel Margin="0,12,0,0" Orientation="Horizontal" Spacing="8">
+              <Border Classes="chip">
+                <TextBlock Classes="caption" Text="Minecraft" />
+              </Border>
+              <Border Classes="chip">
+                <TextBlock x:Name="stageVersionChip" Classes="caption" Text="—" />
+              </Border>
+            </StackPanel>
+
+            <StackPanel x:Name="instanceOverview" IsVisible="{Binding ShowInstanceOverview}">
+              <Border Margin="0,12,0,0" Classes="hr" />
+
+              <!--  指标条：有几个实例、占了多少盘 —— 启动器上唯一值得常驻的两个数  -->
+              <Grid Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Spacing="2">
+                  <TextBlock Classes="value" Text="{Binding InstanceCountText}" />
+                  <TextBlock Classes="caption" Text="已安装" />
+                </StackPanel>
+
+                <Border Grid.Column="1" Width="1" Height="28" Margin="24,0" VerticalAlignment="Center" Classes="divider" />
+
+                <StackPanel Grid.Column="2" Spacing="2">
+                  <TextBlock Classes="value" Text="{Binding InstanceSizeText}" />
+                  <TextBlock Classes="caption" Text="总大小" />
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+
+            <!--  最近用过的实例：窄栏里挤成一行，名字太长由 chip 自己收  -->
+            <StackPanel x:Name="recentRow" Margin="0,12,0,0" Orientation="Horizontal" Spacing="2"
+                        IsVisible="{Binding ShowRecent}">
+              <TextBlock Margin="0,0,6,0" VerticalAlignment="Center" Classes="caption" Text="最近" />
+              <StackPanel x:Name="recentHost" Orientation="Horizontal" Spacing="2" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!--
+            空状态已经搬到左栏的列表位置（见 instanceColumn）：
+            右栏在两种状态下完全一样 —— 身份卡 / 当前实例 / 运行环境。
+        -->
+
+        <!--  ── 运行环境：Java / 目录 / 外观，低频但必须现场可改 ──  -->
+        <Border Padding="16,14" Classes="group">
+          <StackPanel Spacing="0">
+
+            <TextBlock Margin="0,0,0,8" Classes="sectionTitle" Text="运行环境" />
+
+            <StackPanel Spacing="2">
+              <TextBlock Classes="body" Text="Java 运行环境" />
+              <TextBlock x:Name="quickJavaText" Classes="caption" Text="未设置，启动时自动选择" />
+            </StackPanel>
+
+            <Grid Margin="0,8,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <ComboBox x:Name="quickJavaCombo" Grid.Column="0" Placeholder="未检测到 Java" />
+              <Button Grid.Column="1" Margin="6,0,0,0" Classes="subtle" Text="浏览" Click="OnQuickJavaBrowseClick" />
+            </Grid>
+
+            <Border Margin="0,8,0,0" Classes="hr" />
+
+            <Grid Margin="0,10,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <StackPanel Grid.Column="0" Spacing="2">
+                <TextBlock Classes="body" Text="Minecraft 文件夹" />
+                <TextBlock x:Name="quickMcFolderText" Classes="caption" Text="—" />
+              </StackPanel>
+
+              <Button Grid.Column="1" VerticalAlignment="Center" Classes="subtle" Text="更改" Click="OnQuickMcFolderClick" />
+            </Grid>
+
+            <Border Margin="0,8,0,0" Classes="hr" />
+
+            <Grid Margin="0,10,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <TextBlock Grid.Column="0" VerticalAlignment="Center" Classes="body" Text="外观" />
+
+              <Border Grid.Column="1" Padding="2" Classes="sunken" CornerRadius="999">
+                <StackPanel Orientation="Horizontal">
+                  <RadioButton x:Name="quickThemeLight" Text="亮色" GroupName="QuickTheme" Segment="True" />
+                  <RadioButton x:Name="quickThemeDark" Text="暗色" GroupName="QuickTheme" Segment="True" />
+                </StackPanel>
+              </Border>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+
+  <!--  ==================== Java 自动安装通知条  ====================
+        点「启动游戏」时机器上没有能跑的 Java，就在这一条里当场下载并装好。
+        放在页头与内容之间而不是浮在列表上：窄栏里浮层一定会盖住第一个实例。
+  -->
+  <Border x:Name="javaSetupBar" Grid.Row="1" Margin="0,0,0,12" Classes="glass" Padding="16,13,16,15"
+          IsVisible="{Binding JavaSetupVisible}">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+
+      <IconView Grid.Column="0" IconData="M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4 19 H20" Size="20"
+                VerticalAlignment="Center" />
+
+      <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center" Spacing="3">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <TextBlock Grid.Column="0" Classes="body" Bold="True" Text="{Binding JavaSetupTitle}" />
+          <TextBlock Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" Classes="caption"
+                     Text="{Binding JavaSetupProgress, StringFormat={}{0:0}%}"
+                     IsVisible="{Binding JavaSetupPercentVisible}" />
+        </Grid>
+
+        <TextBlock Classes="caption" Text="{Binding JavaSetupMessage}" />
+
+        <ProgressBar Margin="0,3,0,0" Height="4" Minimum="0" Maximum="100"
+                     IsIndeterminate="{Binding JavaSetupIndeterminate}"
+                     IsVisible="{Binding JavaSetupRunning}"
+                     Value="{Binding JavaSetupProgress}" />
+      </StackPanel>
+
+      <Button Grid.Column="2" VerticalAlignment="Center" Classes="subtle" Text="取消"
+              Click="OnCancelJavaSetup" IsVisible="{Binding JavaSetupFailed, Converter=Not}" />
+
+      <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal" Spacing="6"
+                  IsVisible="{Binding JavaSetupFailed}">
+        <Button Classes="subtle" Text="关闭" Click="OnDismissJavaSetup" />
+        <Button Classes="primary" Text="手动下载" Click="OnOpenJavaDownload" />
+      </StackPanel>
+    </Grid>
+  </Border>
+</Grid>

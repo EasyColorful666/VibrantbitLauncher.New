@@ -1,0 +1,84 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+
+  <!--  标题行：左返回 + 右标题。本页从「下载中心 → 资源分类」点进来，没有返回键就只能靠侧栏跳走  -->
+  <Grid Grid.Row="0">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <Button Grid.Column="0" Margin="0,4,14,0" VerticalAlignment="Top" Classes="subtle"
+            Text="返回" IconData="M15 5 L8 12 L15 19" Click="OnBack" />
+
+    <PageHeader x:Name="header" Grid.Column="1" Title="模组文件"
+                Subtitle="选择游戏版本与加载器，查看可下载的模组文件；只有加载器匹配的实例才能直接添加" />
+  </Grid>
+
+  <!--  筛选栏：游戏版本 / 加载器 / 目标实例  -->
+  <StackPanel Grid.Row="1" Margin="0,0,0,12" Spacing="10">
+    <StackPanel Orientation="Horizontal">
+      <TextBlock Classes="body" VerticalAlignment="Center" Text="游戏版本" />
+      <ComboBox x:Name="versionBox" Width="160" Margin="8,0,24,0" SelectionChanged="OnVersionChanged" />
+
+      <TextBlock x:Name="loaderLabel" Classes="body" VerticalAlignment="Center" Text="模组加载器" />
+      <ComboBox x:Name="loaderBox" Width="160" Margin="8,0,0,0" SelectionChanged="OnLoaderChanged" />
+    </StackPanel>
+
+    <!--
+      目标实例：只有本地装了至少一个可添加的实例时才显示。
+      右侧提示把「加载器」与「版本隔离」两个判断结果直接写出来，
+      用户不必猜文件到底进了哪个实例、哪个目录。
+    -->
+    <StackPanel x:Name="instancePanel" Orientation="Horizontal" IsVisible="False">
+      <TextBlock Classes="body" VerticalAlignment="Center" Text="目标实例" />
+      <ComboBox x:Name="instanceBox" Width="220" Margin="8,0,16,0" SelectionChanged="OnInstanceChanged" />
+      <TextBlock x:Name="instanceHint" Classes="caption" VerticalAlignment="Center" MaxLines="1" />
+    </StackPanel>
+  </StackPanel>
+
+  <Grid Grid.Row="2">
+    <ListView x:Name="fileList" ItemHeight="76" Spacing="6" Padding="0">
+      <ListView.ItemTemplate>
+        <DataTemplate>
+          <Border Padding="14,10" Classes="card">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <StackPanel Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Spacing="3">
+                <TextBlock Classes="subtitle" Text="{Binding Name}" MaxLines="1" />
+                <!--  模组才显示：这个文件需要哪个加载器（没有加载器的实例装不上）  -->
+                <TextBlock Classes="caption" IsVisible="{Binding ShowLoaderHint}"
+                           Text="{Binding LoaderHint}" MaxLines="1" />
+                <!--  这个文件支持哪些游戏版本；版本多时只列前几个，完整清单在悬停提示里  -->
+                <TextBlock Classes="caption" IsVisible="{Binding ShowVersionHint}"
+                           Text="{Binding VersionHint}" ToolTip="{Binding VersionTooltip}" MaxLines="1" />
+              </StackPanel>
+
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Text="安装整合包" IconData="M12 4 V15 M7 10 L12 15 L17 10 M5 19 H19"
+                        IsVisible="{Binding ShowInstallModpackButton}" Click="OnInstallModpack" />
+                <Button Classes="primary" Text="添加到实例" IconData="M12 5 V19 M5 12 H19"
+                        IsVisible="{Binding ShowInstanceButton}" Click="OnAddToInstance" />
+                <Button Text="另存为" IconData="M6 4 H14 L19 9 V20 H6 Z M9 4 V9 H15"
+                        Click="OnSaveAs" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ListView.ItemTemplate>
+    </ListView>
+
+    <TextBlock x:Name="loadingText" Classes="secondary" HorizontalAlignment="Center"
+               VerticalAlignment="Center" IsVisible="False" Text="正在加载文件列表…" />
+  </Grid>
+</Grid>

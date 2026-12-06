@@ -1,0 +1,168 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+
+  <!--  顶部：返回 + 版本标题 + 刷新  -->
+  <Grid Grid.Row="0">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="*" />
+    </Grid.ColumnDefinitions>
+
+    <Button Grid.Column="0" Margin="0,4,14,0" VerticalAlignment="Top" Classes="subtle"
+            Text="返回" IconData="M15 5 L8 12 L15 19" Click="OnBack" />
+
+    <PageHeader x:Name="header" Grid.Column="1" Title="实例"
+                Subtitle="管理这个实例的模组、资源包与游戏配置">
+      <PageHeader.Actions>
+        <Button Text="刷新" Classes="subtle" IconData="M20 12 A8 8 0 1 1 17.7 6.3 M20 4 V9 H15"
+                Click="OnRefresh" />
+      </PageHeader.Actions>
+    </PageHeader>
+  </Grid>
+
+  <!--  标签切换 + 当前管理目录  -->
+  <Grid Grid.Row="1" Margin="0,0,0,12">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
+
+    <Button x:Name="modsTab" Grid.Column="0" Margin="0,0,8,0" Padding="16,6"
+            Text="模组管理" IconData="M9 4 H15 V7 A2 2 0 1 0 15 11 V15 H11 A2 2 0 1 0 7 15 V19 H4 V13 H7 A2 2 0 1 1 9 9 V4 Z"
+            Click="OnModsTab" />
+
+    <Button x:Name="savesTab" Grid.Column="1" Padding="16,6" Text="存档管理"
+            IconData="M4 6 H10 L12 8 H20 V19 H4 Z" Click="OnSavesTab" />
+
+    <TextBlock x:Name="gameDirText" Grid.Column="2" Margin="12,0" VerticalAlignment="Center"
+               Classes="caption" Text="" />
+
+    <Button Grid.Column="3" Padding="16,6" Text="打开游戏目录"
+            IconData="M3 7 H10 L12 9 H21 V18 H3 Z" Click="OnOpenGameFolder" />
+  </Grid>
+
+  <!--  ===== 模组工具栏 =====  -->
+  <Grid x:Name="modsToolbar" Grid.Row="2" Margin="0,0,0,12">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
+
+    <Button Grid.Column="0" Margin="0,0,8,0" Classes="primary" Text="导入模组"
+            IconData="M12 5 V19 M5 12 H19" Click="OnImportMods" />
+    <Button Grid.Column="1" Margin="0,0,8,0" Text="全部启用" Click="OnEnableAllMods" />
+    <Button Grid.Column="2" Margin="0,0,8,0" Text="全部禁用" Click="OnDisableAllMods" />
+    <Button Grid.Column="3" Margin="0,0,8,0" Text="打开模组目录"
+            IconData="M3 7 H10 L12 9 H21 V18 H3 Z" Click="OnOpenModsFolder" />
+    <TextBlock x:Name="modCountText" Grid.Column="4" Margin="0,0,12,0" HorizontalAlignment="Right"
+               VerticalAlignment="Center" Classes="caption" Text="" />
+    <TextBox x:Name="modSearchBox" Grid.Column="5" Width="200" VerticalAlignment="Center"
+             PlaceholderText="搜索模组…" />
+  </Grid>
+
+  <!--  ===== 存档工具栏 =====  -->
+  <Grid x:Name="savesToolbar" Grid.Row="2" Margin="0,0,0,12" IsVisible="False">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="Auto" />
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
+
+    <Button Grid.Column="0" Margin="0,0,8,0" Classes="primary" Text="导入存档"
+            IconData="M12 5 V19 M5 12 H19" Click="OnImportSaveFolder" />
+    <Button Grid.Column="1" Margin="0,0,8,0" Text="导入压缩包"
+            IconData="M3 7 H10 L12 9 H21 V18 H3 Z" Click="OnImportSaveZip" />
+    <Button Grid.Column="2" Margin="0,0,8,0" Text="打开存档目录"
+            IconData="M3 7 H10 L12 9 H21 V18 H3 Z" Click="OnOpenSavesFolder" />
+    <TextBlock x:Name="saveCountText" Grid.Column="4" HorizontalAlignment="Right"
+               VerticalAlignment="Center" Classes="caption" Text="" />
+  </Grid>
+
+  <!--  内容区域  -->
+  <Grid Grid.Row="3">
+    <ListView x:Name="modsList" ItemHeight="52" Spacing="6" Padding="0">
+      <ListView.ItemTemplate>
+        <DataTemplate>
+          <Border Padding="14,10" Classes="card">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <CheckBox x:Name="enabledBox" Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" />
+
+              <TextBlock Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                         Text="{Binding FileName}" />
+
+              <TextBlock Grid.Column="2" Margin="0,0,12,0" VerticalAlignment="Center" Classes="caption"
+                         Text="{Binding FileSize}" />
+
+              <Button Grid.Column="3" Margin="0,0,8,0" VerticalAlignment="Center" Text="打开"
+                      Click="OnOpenModFolder" />
+              <Button Grid.Column="4" VerticalAlignment="Center" Classes="danger" Text="删除"
+                      Click="OnDeleteMod" />
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ListView.ItemTemplate>
+    </ListView>
+
+    <ListView x:Name="savesList" ItemHeight="52" Spacing="6" Padding="0" IsVisible="False">
+      <ListView.ItemTemplate>
+        <DataTemplate>
+          <Border Padding="14,10" Classes="card">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                         Text="{Binding FolderName}" />
+              <TextBlock Grid.Column="1" Margin="0,0,12,0" VerticalAlignment="Center" Classes="caption"
+                         Text="{Binding Size}" />
+              <TextBlock Grid.Column="2" Margin="0,0,12,0" VerticalAlignment="Center" Classes="caption"
+                         Text="{Binding LastPlayed}" />
+
+              <Button Grid.Column="3" Margin="0,0,8,0" VerticalAlignment="Center" Text="打开"
+                      Click="OnOpenSaveFolder" />
+              <Button Grid.Column="4" Margin="0,0,8,0" VerticalAlignment="Center" Text="备份"
+                      Click="OnExportSave" />
+              <Button Grid.Column="5" Margin="0,0,8,0" VerticalAlignment="Center" Text="重命名"
+                      Click="OnRenameSave" />
+              <Button Grid.Column="6" VerticalAlignment="Center" Classes="danger" Text="删除"
+                      Click="OnDeleteSave" />
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ListView.ItemTemplate>
+    </ListView>
+
+    <TextBlock x:Name="emptyHint" Margin="0,40,0,0" HorizontalAlignment="Center" VerticalAlignment="Top"
+               Classes="secondary" IsVisible="False" Text="没有找到模组" />
+  </Grid>
+</Grid>

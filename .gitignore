@@ -1,0 +1,75 @@
+## ============================================================================
+## Vibrantbit Launcher（自研框架版）的仓库排除项
+##   上面是关于 .NET 工程的通用规则，下面「本项目」一节才是这个仓库特有的：
+##   构建产物、运行时数据、打包输出，一律不进仓库。
+##
+## 通用的 .NET 规则来自 github/gitignore 的 Dotnet.gitignore。
+## ============================================================================
+
+## ---- .NET 通用 ----
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+project.lock.json
+project.fragment.lock.json
+artifacts/
+ScaffoldingReadMe.txt
+
+*.nupkg
+*.snupkg
+.env
+
+~$*
+*~
+CodeCoverage/
+*.binlog
+
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+*.VisualState.xml
+TestResult.xml
+nunit-*.xml
+
+## ---- IDE / 编辑器 ----
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+
+## ---- 本项目：跟仓库无关的本机会话数据 ----
+## .workbuddy 是开发过程留下的工作记录（日志、会话缓存），不是源码。
+.workbuddy/
+## 本地跑出来的游戏目录 / 日志 / 配置，进仓库只会让 clone 变成几个 G。
+.minecraft/
+settings.json
+log.txt
+res/
+
+## ---- 本项目：载荷中间产物 ----
+## payload.bin / payload.txt 由 csproj 的 BuildPayload 生成在 obj/<config>/<rid>/ 下，
+## 是几十 MB 的二进制缓存，永远可以重新生成。
+payload.bin
+payload.txt
+
+## ---- 本项目：打包输出 ----
+## publish-all.sh（Avalonia 版遗留）与 GitHub Actions 都会往这两个目录写包，
+## 真正的发布走 Release，不靠仓库里的二进制。
+/out/
+/publish/
+/dist/
+/dist-vui/
+/dist-vui-linux/
