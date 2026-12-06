@@ -17,14 +17,13 @@ namespace VibrantbitLauncher.Services
     ///
     /// <para>
     /// 和 Modrinth 那条线（<see cref="ModrinthSearchService"/>）的区别在于**必须带密钥**：
-    /// 请求头 <c>x-api-key</c>，密钥由用户自己在 <c>console.curseforge.com</c> 申请，
-    /// 存在本地设置里，不进仓库、不进备份。
+    /// 请求头 <c>X-Api-Key</c>。
     /// </para>
     ///
     /// <para>
-    /// 不把密钥写死进程序是硬要求：CurseForge 的 API 条款禁止公开和转授密钥，
-    /// 而本项目是 AGPL 开源的 —— 一旦编进二进制，源码一发布密钥就等于公开，
-    /// 很快会被吊销，连带整个项目被拉黑。所以只能「用户填自己的」。
+    /// 密钥由构建时注入（csproj 的 <c>CurseForgeApiKey</c> 属性 → 程序集元数据），源码里没有，
+    /// 也不能有：CurseForge 的 API 条款禁止公开和转授密钥，而本项目是 AGPL 开源的。
+    /// 排障时用 <c>VBL_CF_KEY</c> 环境变量临时顶一把，不必为了换一把钥匙重新编译。
     /// </para>
     ///
     /// <para>
@@ -635,48 +634,6 @@ namespace VibrantbitLauncher.Services
             lock (CategoryLock)
             {
                 CategoryCache[classId] = categories;
-            }
-        }
-
-        // ==================== 连通性 ====================
-
-        /// <summary>
-        /// 验证密钥能不能用。正常返回 null，有问题返回一句中文说明。
-        /// 打的是最小的那个接口（games），不消耗搜索配额。
-        /// </summary>
-        public static async Task<string?> TestAsync(CancellationToken cancellationToken = default)
-        {
-            if (!IsConfigured)
-                return "还没填密钥";
-
-            try
-            {
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                cts.CancelAfter(TimeSpan.FromSeconds(20));
-
-                using var request = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/games");
-                request.Headers.TryAddWithoutValidation("x-api-key", ApiKey);
-
-                using var resp = await Http.SendAsync(request, cts.Token).ConfigureAwait(false);
-
-                if (resp.IsSuccessStatusCode)
-                    return null;
-
-                return resp.StatusCode switch
-                {
-                    HttpStatusCode.Forbidden => "密钥无效（403），重新生成一个",
-                    HttpStatusCode.Unauthorized => "密钥无效（401），重新生成一个",
-                    HttpStatusCode.TooManyRequests => "请求超限（429），过几分钟再试",
-                    _ => $"CurseForge 返回 {(int)resp.StatusCode}"
-                };
-            }
-            catch (OperationCanceledException)
-            {
-                return "连接超时，检查网络或代理";
-            }
-            catch (Exception ex)
-            {
-                return DescribeError(ex);
             }
         }
 
