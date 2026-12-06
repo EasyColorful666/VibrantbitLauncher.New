@@ -17,6 +17,8 @@
                       Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('win-'))" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.1"
                       Condition="$(RuntimeIdentifier.StartsWith('linux-'))" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="3.119.1"
+                      Condition="$(RuntimeIdentifier.StartsWith('osx-'))" />
   </ItemGroup>
 
 </Project>

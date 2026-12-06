@@ -90,9 +90,34 @@ public static class UpdateInstaller
             if (extracted is null)
                 return $"安装包里没有找到 {expected}，更新已中止";
 
-            var script = OperatingSystem.IsWindows()
-                ? WriteWindowsScript(targetDir, staging, launcher, Environment.ProcessId, packagePath)
-                : WriteUnixScript(targetDir, staging, launcher, Environment.ProcessId, packagePath);
+            string script;
+
+            // macOS 的程序是套在 .app 里的，复制单位不能是「可执行文件所在目录」——
+            // 那是 .app/Contents/MacOS，往里拷会得到 .app/Contents/MacOS/xxx.app 这种套娃。
+            if (OperatingSystem.IsMacOS() && ResolveMacBundle(launcher) is { } bundle)
+            {
+                var stagedApp = Directory
+                    .EnumerateDirectories(staging, "*.app", SearchOption.AllDirectories)
+                    .FirstOrDefault();
+
+                if (stagedApp is null)
+                    return "安装包里没有找到 .app，更新已中止";
+
+                script = WriteMacScript(
+                    Path.GetDirectoryName(bundle)!,
+                    staging,
+                    Path.GetRelativePath(staging, stagedApp),
+                    Path.GetFileName(bundle),
+                    launcher,
+                    Environment.ProcessId,
+                    packagePath);
+            }
+            else
+            {
+                script = OperatingSystem.IsWindows()
+                    ? WriteWindowsScript(targetDir, staging, launcher, Environment.ProcessId, packagePath)
+                    : WriteUnixScript(targetDir, staging, launcher, Environment.ProcessId, packagePath);
+            }
 
             StartScript(script);
 
@@ -307,6 +332,96 @@ public static class UpdateInstaller
               rm -rf "$SRC"
               ("$EXE" >/dev/null 2>&1 &)
             else
+              # even when copying fails, bring the old build back up
+              ("$EXE" >/dev/null 2>&1 &)
+              rm -rf "$SRC"
+            fi
+
+            rm -f "$0"
+            """;
+
+        return WriteScript(".sh", script);
+    }
+
+    /// <summary>
+    /// macOS 的程序装在 <c>Foo.app/Contents/MacOS/Foo</c> 里，此时返回那个 <c>.app</c> 目录；
+    /// 不在 bundle 里（直接跑裸二进制）返回 <c>null</c>，按普通 Unix 流程替换。
+    /// </summary>
+    private static string? ResolveMacBundle(string launcherPath)
+    {
+        var macosDir = Path.GetDirectoryName(launcherPath);
+        if (macosDir is null || !string.Equals(Path.GetFileName(macosDir), "MacOS", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var contentsDir = Path.GetDirectoryName(macosDir);
+        if (contentsDir is null || !string.Equals(Path.GetFileName(contentsDir), "Contents", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var bundle = Path.GetDirectoryName(contentsDir);
+        return bundle is not null && bundle.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? bundle : null;
+    }
+
+    /// <summary>
+    /// macOS 专用更新脚本：整块换掉 <c>.app</c>，然后重做一次本地签名。
+    ///
+    /// <para>
+    /// 两处与 Linux 写法不同的地方，都是踩过才知道的：<br/>
+    /// 1. <b>不能用 <c>cp -R</c> 往旧 .app 里合并</b> —— 旧版本多出来的文件会留在包里，
+    ///    <c>Info.plist</c> 之外的东西（比如以前打包留下的资源）永远清不掉。<br/>
+    /// 2. <b>换完必须重新 <c>codesign -s -</c></b> —— Apple Silicon 上签名对不上的 arm64
+    ///    程序会被内核直接杀掉，玩家看到的是「更新完就闪退 / 已损坏」。
+    /// </para>
+    /// </summary>
+    internal static string WriteMacScript(
+        string targetDir,
+        string sourceDir,
+        string stagedApp,
+        string appName,
+        string exePath,
+        int pid,
+        string packagePath)
+    {
+        foreach (var path in new[] { targetDir, sourceDir, stagedApp, appName, exePath, packagePath })
+        {
+            if (path.IndexOfAny(ShUnsafe) >= 0)
+                throw new InvalidOperationException($"路径里含有不能在 shell 里安全表示的字符：{path}");
+        }
+
+        // 先拷成 .new 再 rename，中途失败旧包还在 —— mv 是同一个目录内的改名，
+        // 正在运行的二进制只是少了一个目录项，不影响已经开始的进程。
+        var script = $"""
+            #!/bin/sh
+            TARGET="{targetDir}"
+            SRC="{sourceDir}"
+            PATCH="{stagedApp}"
+            APP="{appName}"
+            EXE="{exePath}"
+            PKG="{packagePath}"
+
+            i=0
+            while kill -0 {pid} 2>/dev/null; do
+              i=$((i + 1))
+              [ "$i" -ge {WaitSeconds} ] && break
+              sleep 1
+            done
+
+            rm -rf "$TARGET/$APP.new" "$TARGET/$APP.old"
+
+            if cp -R "$SRC/$PATCH" "$TARGET/$APP.new"; then
+              mv "$TARGET/$APP" "$TARGET/$APP.old" 2>/dev/null
+              if mv "$TARGET/$APP.new" "$TARGET/$APP"; then
+                rm -rf "$TARGET/$APP.old"
+              else
+                mv "$TARGET/$APP.old" "$TARGET/$APP" 2>/dev/null
+              fi
+              chmod +x "$EXE" 2>/dev/null
+              xattr -dr com.apple.quarantine "$TARGET/$APP" 2>/dev/null
+              codesign --force --deep --sign - "$TARGET/$APP" >/dev/null 2>&1
+              rm -f "$PKG"
+              rm -rf "$SRC"
+              ("$EXE" >/dev/null 2>&1 &)
+            else
+              rm -rf "$TARGET/$APP.new"
               # even when copying fails, bring the old build back up
               ("$EXE" >/dev/null 2>&1 &)
               rm -rf "$SRC"

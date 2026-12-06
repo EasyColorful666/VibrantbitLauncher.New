@@ -26,9 +26,13 @@
 | Windows | x64 | `VibrantbitLauncher-win-x64.zip` |
 | Linux | x64 | `VibrantbitLauncher-linux-x64.tar.gz` |
 | Linux | arm64 | `VibrantbitLauncher-linux-arm64.tar.gz` |
+| macOS | arm64（Apple 芯片） | `VibrantbitLauncher-osx-arm64.tar.gz` |
+| macOS | x64（Intel） | `VibrantbitLauncher-osx-x64.tar.gz` |
 
 发布包是**框架依赖**的单文件：机器上要有 .NET 10 运行时（不是 SDK），程序本身只有一个可执行文件。
-Linux 包的目录里带一份 `README.txt`，讲清楚装运行时、补执行位和常见问题。
+Linux 包的目录里带一份 `README.txt`，讲清楚装运行时、补执行位和常见问题；
+macOS 包里是一个 `VibrantbitLauncher.app` 加 `install.command` 和 `README.txt`，
+由 CI 在 macOS runner 上做好 ad-hoc 签名再压缩。
 
 ## 从源码构建
 
@@ -53,11 +57,11 @@ dotnet publish VibrantbitLauncher/VibrantbitLauncher.csproj \
 推送 `v*` 标签就会触发 `.github/workflows/release.yml`：
 
 ```bash
-git tag v1.0.14.0
-git push origin v1.0.14.0
+git tag v1.0.15.0
+git push origin v1.0.15.0
 ```
 
-三个平台并行构建 → 汇总 → 重算 `SHA256SUMS.txt` → 创建 GitHub Release，
+五个目标并行构建 → 汇总 → 重算 `SHA256SUMS.txt` → 创建 GitHub Release，
 正文取 `CHANGELOG.md` 全文。版本号以标签为准，同时会覆盖编译进程序集的 `<Version>`。
 
 ## 目录

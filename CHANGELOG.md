@@ -2,6 +2,13 @@
 
 本文件记录每个版本改了什么、修了什么，按版本从新到旧排列。
 
+## [1.0.15.0] - 2026-12-06
+
+### 新增
+
+- macOS 版回来了。发布页现在有 `VibrantbitLauncher-osx-arm64.tar.gz`（Apple 芯片）和 `VibrantbitLauncher-osx-x64.tar.gz`（Intel 芯片）两个包，解压出来是一个 `VibrantbitLauncher.app`，拖进「应用程序」就能用。包里的 `install.command` 双击一下会补好可执行位、去掉下载隔离属性并做一次本地签名。
+- macOS 上关窗就是退出程序（那个平台没有托盘图标），启动器内置的更新在 macOS 上会整块替换 `.app` 并自动重签，不会再出现「更新完打不开」。
+
 ## [1.0.14.0] - 2026-12-06
 
 ### 调整
