@@ -236,7 +236,11 @@ jobs:
           cp docs/mac-install.command "stage/$DIR/install.command"
           chmod +x "stage/$DIR/install.command"
 
-          tar --mode='u+rwx,go+rx' -czf "VibrantbitLauncher-osx-${ARCH}.tar.gz" -C stage "$DIR"
+          # macOS 的 tar 是 libarchive 版，不认 GNU 的 --mode（Linux 那步用得到）。
+          # 权限直接改在文件上：X 只给目录和本来就可执行的文件加 x 位，
+          # 恰好就是 .app 要的样子（目录进出得穿得过、二进制能跑、plist 和图标不用）。
+          chmod -R u+rwX,go+rX,go-w "stage/$DIR"
+          tar -czf "VibrantbitLauncher-osx-${ARCH}.tar.gz" -C stage "$DIR"
 
           ls -lh ./VibrantbitLauncher-osx-*.tar.gz
           tar -tzvf "VibrantbitLauncher-osx-${ARCH}.tar.gz"
