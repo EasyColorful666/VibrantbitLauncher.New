@@ -11,16 +11,18 @@
 [Dd]ebugPublic/
 [Rr]elease/
 [Rr]eleases/
-x64/
-x86/
-[Ww][Ii][Nn]32/
-[Aa][Rr][Mm]/
-[Aa][Rr][Mm]64/
 bld/
 [Bb]in/
 [Oo]bj/
 [Ll]og/
 [Ll]ogs/
+
+## 注意：这里刻意**不**照抄 VisualStudio.gitignore 里的
+##   x64/  x86/  [Ww][Ii][Nn]32/  [Aa][Rr][Mm]/  [Aa][Rr][Mm]64/
+## 那几条是按「输出目录」写的通配，用来兜住 VS 的中间产物。
+## 本项目的源码里就有 VibrantUI/Vibrant.UI/Platform/Win32/，
+## 抄过来会把整个 Win32 后端从仓库里静默排除 —— 本地编译过、CI 上一片
+## 「命名空间 Vibrant.UI.Platform.Win32 不存在」。输出目录已由 bin/obj 覆盖。
 
 project.lock.json
 project.fragment.lock.json

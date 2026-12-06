@@ -40,9 +40,11 @@ jobs:
         env:
           TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
         run: |
+          # 这是「可选加速通道」：没配 secret 就安静跳过，别让仓库挂一个红色 X。
+          # 网站仓库自己有定时兜底，最迟几小时也会跟上。
           if [ -z "${TOKEN}" ]; then
-            echo "::error::没有配置 SITE_DISPATCH_TOKEN。到本仓库 Settings → Secrets and variables → Actions 添加，值为能写 vibrantbitlauncher-website 的 PAT。"
-            exit 1
+            echo "::notice::没有配置 SITE_DISPATCH_TOKEN，跳过通知（网站仓库的定时任务会兜底）。"
+            exit 0
           fi
 
           curl -fsSL -X POST \

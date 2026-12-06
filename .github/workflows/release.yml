@@ -150,7 +150,7 @@ jobs:
           # --mode 强制带可执行位：在 Linux runner 上打出来的包，解压到别的机器也必须能跑
           tar --mode='u+rwx,go+rx' -czf "VibrantbitLauncher-linux-${RID#linux-}.tar.gz" -C stage "$DIR"
 
-          ls -lh "*.tar.gz"
+          ls -lh ./*.tar.gz
           tar -tzvf "VibrantbitLauncher-linux-${RID#linux-}.tar.gz"
 
       - name: 上传产物
