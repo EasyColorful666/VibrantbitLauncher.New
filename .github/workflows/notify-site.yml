@@ -26,6 +26,7 @@ on:
     branches: [master, main]
     paths:
       - 'CHANGELOG.md'
+      - 'docs/changelog/**'
 
 # 只用来发一个 HTTP 请求，不需要本仓库任何写权限
 permissions:
