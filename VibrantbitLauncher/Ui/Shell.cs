@@ -26,6 +26,7 @@ public sealed class Shell
     private StackPanel _toastHost = null!;
     private Image _wallpaper = null!;
     private Border _wallpaperScrim = null!;
+    private DynamicWallpaper _dynamicWallpaper = null!;
     private TitleBar _titleBar = null!;
     private MotionHost _motion = new();
 
@@ -35,13 +36,27 @@ public sealed class Shell
     /// <summary>内置壁纸里当默认的那张：设置里没指定图片时用它。</summary>
     private const string DefaultWallpaperPath = "/Assets/bg1.jpg";
 
-    /// <summary>侧栏收起时的宽度：48 放不下 32px 按钮的呼吸感，用户反馈太窄，加到 64。</summary>
-    private const double CompactNavWidth = 64;
+    // ===== 现代工作台导航舱（固定收起 + 悬浮玻璃 + 可拖拽停靠四边） =====
 
-    /// <summary>侧栏「目标」状态（不是当前宽度 —— 动画途中两者不一样）。</summary>
-    private bool _navCompact;
+    /// <summary>导航舱与窗口边缘 / 内容区之间的固定间距。</summary>
+    private const double NavGap = 12;
 
-    private Border? _navPane;
+    /// <summary>导航舱的厚度：竖排停靠时是宽度，横排停靠时是高度。</summary>
+    private const double NavThickness = 64;
+
+    /// <summary>按下后移动超过这么多像素才算拖拽，否则仍然按点击处理。</summary>
+    private const double NavDragThreshold = 5;
+
+    private NavDockPane _navPane = null!;
+    private Grid _navGrid = null!;
+
+    /// <summary>导航舱停靠的边：Left / Right / Top / Bottom。</summary>
+    private string _navDock = "Left";
+
+    private Element? _navDragSource;
+    private bool _navDragging;
+    private Point _navDragStart;
+    private Point _navDragPointer;
 
     private BackgroundChangedMessage? _background;
 
@@ -81,12 +96,20 @@ public sealed class Shell
         _root = Xaml.LoadResource(typeof(Shell).Assembly, "Ui.MainWindow.xaml", this);
         Root.Content = _root;
 
-        _navHost = Xaml.Find<StackPanel>(_root, "NavHost")!;
-        _navBottom = Xaml.Find<StackPanel>(_root, "NavBottom")!;
+        _navHost = new StackPanel { Spacing = 4 };
+        _navBottom = new StackPanel { Spacing = 4 };
         _pageInner = Xaml.Find<Border>(_root, "PageInner")!;
         _toastHost = Xaml.Find<StackPanel>(_root, "ToastHost")!;
         _wallpaper = Xaml.Find<Image>(_root, "Wallpaper")!;
         _wallpaperScrim = Xaml.Find<Border>(_root, "WallpaperScrim")!;
+
+        // 动态壁纸层：夹在静态壁纸与可读性遮罩之间（静态图不显示时它就是整块底）
+        _dynamicWallpaper = new DynamicWallpaper { IsVisible = false };
+        if (_root is Panel layers)
+        {
+            var scrimIndex = IndexOfChild(layers, _wallpaperScrim);
+            layers.Insert(scrimIndex + 1, _dynamicWallpaper);
+        }
 
         // 壁纸铺满整窗：不摘掉命中权的话，从根节点做命中测试会被它整张吞掉，
         // 页面上所有按钮都变成"点不到"（冒烟自检的按钮中心检查会全红）。
@@ -117,22 +140,12 @@ public sealed class Shell
             RowMaterialized?.Invoke(element);
         };
 
+        // 导航栏固定收起（只留图标）：建出玻璃舱并把它按上次停靠的边放好。
+        // 这个顺序很重要：导航项要先进订阅表，ShellPage 路由才找得到人。
+        BuildNavDock();
         BuildBrand();
         BuildNavigation();
-
-        // 上次收过侧栏的话启动时直接落回紧凑宽度（此前只存不恢复，重启后永远展开）。
-        // 必须在 BuildNavigation 之后：导航项要先建出来才能切 Compact，否则漏出半个字。
-        _navCompact = SettingsService.Current.NavigationCompact;
-        if (_navCompact)
-        {
-            if (Xaml.Find<Border>(_root, "NavPane") is { } navPane)
-            {
-                navPane.Width = CompactNavWidth;
-                _navPane = navPane;
-            }
-
-            ApplyNavCompact(true);
-        }
+        ApplyNavDock(SettingsService.Current.NavigationDock);
 
         Theme.Changed += OnThemeChanged;
         Localize.Changed += OnLanguageChanged;
@@ -620,19 +633,14 @@ public sealed class Shell
 
     private void AddNav(StackPanel host, string key, string text, string icon)
     {
-        var item = new NavItem(text) { IconData = icon, Height = 40 };
+        // 导航栏固定收起：只画图标。用 DockNavItem 是因为它同时兼任"拖拽把手"：
+        // 按住导航项拖到别的边，整个玻璃舱就停靠过去（见 NavDockControls.cs）。
+        var item = new DockNavItem(this, text) { IconData = icon, Height = 40, Compact = true };
         item.Click += () => ShowPage(key);
         host.Add(item);
         _navItems.Add(item);
 
         Register(key, () => CreatePage(key), item);
-    }
-
-    /// <summary>紧凑态导航项只画图标。不切的话文字按展开布局画在 x=40，64px 宽正好漏出一个字。</summary>
-    private void ApplyNavCompact(bool compact)
-    {
-        foreach (var item in _navItems)
-            item.Compact = compact;
     }
 
     /// <summary>登记一个页面路由。不给 <paramref name="item"/> 就是隐藏页（无侧栏入口）。</summary>
@@ -662,9 +670,10 @@ public sealed class Shell
     {
         Root.Background = Theme.Current.Canvas;
 
-        // 外壳自己也要过一遍主题：标题栏和侧栏的"液态磨砂"就是从这里的 rail 类来的。
+        // 外壳自己也要过一遍主题：标题栏和导航舱的"液态磨砂"就是从这里的 rail / 玻璃材质来的。
         // 以前只有页面走 ThemePainter，外壳的轨道色一直是缺的（只是白底上看不出来）。
         ThemePainter.Apply(_root);
+        StyleNavPane();
 
         if (Xaml.Find<Border>(_root, "PageInner") is { } inner)
             inner.Background = null;
@@ -675,44 +684,275 @@ public sealed class Shell
         ApplyBackgroundVisual();
     }
 
+    // ===== 现代工作台导航舱：悬浮玻璃 + 四边停靠 =====
+
+    private static int IndexOfChild(Panel panel, Element child)
+    {
+        for (var i = 0; i < panel.Children.Count; i++)
+        {
+            if (ReferenceEquals(panel.Children[i], child))
+                return i;
+        }
+
+        return panel.Children.Count;
+    }
+
     /// <summary>
-    /// 标题栏左端的抽屉按钮：侧栏 184 ⇄ 64，紧凑态只留图标。
+    /// 建出悬浮导航舱：一块圆角玻璃板，装在窗口根层（不占布局槽位），
+    /// 位置由 <see cref="ApplyNavDock"/> 按停靠边和固定间距摆。
     ///
     /// <para>
-    /// 宽度和导航项的文字一起逐帧插值（见 <see cref="MotionHost.PlayNavDrawer"/>）：
-    /// 只动画宽度的话，文字要么在收缩过程中被侧栏边缘切掉半个字，要么在最后一帧
-    /// 因为图标重新居中而横跳一次。往返都能打断，连点不会跳。
+    /// 它在树里的位置夹在页面与轻提示之间：盖在页面上面，但不能盖住提示条。
     /// </para>
     /// </summary>
-    private void OnToggleNavDrawer()
+    private void BuildNavDock()
     {
-        _navPane ??= Xaml.Find<Border>(_root, "NavPane");
-        if (_navPane is not { } pane)
+        _navGrid = new Grid();
+        _navPane = new NavDockPane(this)
+        {
+            Padding = new Thickness(10),
+            // 玻璃投影要能溢出边界才像"浮在纸面上的一块料"；舱里没有会溢出的子元素，关掉裁剪不影响内容
+            ClipToBounds = false
+        };
+        _navPane.Child = _navGrid;
+
+        if (_root is Panel layers)
+            layers.Insert(IndexOfChild(layers, _toastHost), _navPane);
+
+        StyleNavPane();
+    }
+
+    /// <summary>
+    /// 导航舱的液态玻璃材质：厚染色 + 背后真磨砂 + 高折射率 + 明显上沿高光 + 边缘亮线 + 投影。
+    /// 比普通的"页内玻璃卡片"再浓一档 —— 它是一整块浮在窗口上的独立器材，要一眼看出是玻璃。
+    /// </summary>
+    private void StyleNavPane()
+    {
+        if (_navPane is null)
             return;
 
-        // 用「目标状态」而不是当前宽度判断：动画播到一半再点一下也要能正确反向
-        _navCompact = !_navCompact;
-        var compact = _navCompact;
+        var theme = Theme.Current;
+        var radius = theme.RadiusL; // 20
 
-        // 展开时先把导航项切回完整布局（文字透明度还是 0，看不到），
-        // 让宽度动画一开始就按展开尺寸测量；收起则等动画结束再切，避免文字提前消失。
-        if (!compact)
-            ApplyNavCompact(false);
-
-        if (Xaml.Find<Button>(_root, "NavDrawerButton") is { } button)
-            button.ToolTip = compact ? "收起侧栏" : "展开侧栏";
-
-        _motion.PlayNavDrawer(pane, _navItems, compact ? CompactNavWidth : 184, compact, () =>
+        _navPane.CornerRadius = radius;
+        // 染色层带一点灰蓝：纯白染色铺在白纸上是什么都看不出来的，出不来玻璃感
+        _navPane.Background = (theme.IsDark
+            ? theme.SurfaceAlt.Blend(theme.TextPrimary, 0.06)
+            : theme.SurfaceAlt.Blend(theme.TextSecondary, 0.07)).WithAlpha((byte)(theme.IsDark ? 210 : 196));
+        _navPane.Material = GlassSpec.Floating(0.58, radius) with
         {
-            if (compact)
-                ApplyNavCompact(true);
+            Frost = 1,
+            Refraction = 0.045,
+            Sheen = 0.66,
+            Rim = 1.0,
+            Shadow = 0.22,
+            Gradient = 0.95
+        };
 
-            // 宽度变了，整棵树按新宽度重排一次（不重建页面，页面状态和滚动位置都留着）
-            Root.InvalidateMeasure();
-        });
+        // 玻璃边缘的亮线：深色底用一圈浅描边，浅色底用更白的亮边
+        _navPane.BorderBrush = theme.IsDark
+            ? theme.HairlineStrong.WithAlpha(90)
+            : Colors.White.WithAlpha(150);
+        _navPane.BorderThickness = new Thickness(1);
+        _navPane.InvalidateRender();
+    }
 
-        SettingsService.Current.NavigationCompact = compact;
-        SettingsService.Save();
+    /// <summary>把停靠边的名字规整成四种之一；不认识的值回退到左边。</summary>
+    private static string NormalizeDock(string? dock) => dock switch
+    {
+        "Right" => "Right",
+        "Top" => "Top",
+        "Bottom" => "Bottom",
+        _ => "Left"
+    };
+
+    /// <summary>
+    /// 按停靠边摆放导航舱，并给内容区让出同样的位置。
+    ///
+    /// <para>
+    /// 固定间距 <see cref="NavGap"/>：导航舱离窗口边缘（左 / 右 / 底，以及标题栏下沿）总是 12，
+    /// 拖到哪一边都一致；内容区紧贴着舱的另一侧开始，剩下的呼吸由页面自己的页边距负责。
+    /// 横向停靠（上 / 下）时舱变成一条横排胶囊，水平居中。
+    /// </para>
+    /// </summary>
+    private void ApplyNavDock(string? dock, bool save = false)
+    {
+        if (_navPane is null)
+            return;
+
+        var side = NormalizeDock(dock);
+        _navDock = side;
+
+        var top = Theme.Current.TitleBarHeight;
+        const double gap = NavGap;
+        const double thick = NavThickness;
+
+        // 先清掉拖动过程中的临时偏移，再按停靠边重新摆。
+        // 注意 Grid 的槽位是「按 DesiredSize / 显式宽高切出来再在 Element.Arrange 里扣 Margin」的，
+        // 所以显式宽高必须把外边距一起算进去，否则 Margin 会把玻璃板本身裁短（顶栏曾被裁成 8px 一条线）。
+        _navPane.RenderOffset = new Point(0, 0);
+        _navPane.Width = side is "Left" or "Right" ? thick + gap : double.NaN;
+        _navPane.Height = side switch
+        {
+            "Top" => top + gap + thick,
+            "Bottom" => thick + gap,
+            _ => double.NaN
+        };
+
+        switch (side)
+        {
+            case "Right":
+                _navPane.HorizontalAlignment = HAlign.Right;
+                _navPane.VerticalAlignment = VAlign.Stretch;
+                _navPane.Margin = new Thickness(0, top + gap, gap, gap);
+                _pageInner.Margin = new Thickness(0, top, thick + gap, 0);
+                break;
+
+            case "Top":
+                _navPane.HorizontalAlignment = HAlign.Center;
+                _navPane.VerticalAlignment = VAlign.Top;
+                _navPane.Margin = new Thickness(0, top + gap, 0, 0);
+                _pageInner.Margin = new Thickness(0, top + gap + thick, 0, 0);
+                break;
+
+            case "Bottom":
+                _navPane.HorizontalAlignment = HAlign.Center;
+                _navPane.VerticalAlignment = VAlign.Bottom;
+                _navPane.Margin = new Thickness(0, 0, 0, gap);
+                _pageInner.Margin = new Thickness(0, top, 0, thick + gap);
+                break;
+
+            default:
+                _navPane.HorizontalAlignment = HAlign.Left;
+                _navPane.VerticalAlignment = VAlign.Stretch;
+                _navPane.Margin = new Thickness(gap, top + gap, 0, gap);
+                _pageInner.Margin = new Thickness(thick + gap, top, 0, 0);
+                break;
+        }
+
+        LayoutNavItems(side is "Top" or "Bottom");
+
+        if (save)
+        {
+            SettingsService.Current.NavigationDock = side;
+            SettingsService.Save();
+        }
+
+        Root.InvalidateMeasure();
+        _navPane.InvalidateRender();
+    }
+
+    /// <summary>竖着停靠时导航项排成一列、设置沉底；横着停靠时排成一行、设置接在末尾。</summary>
+    private void LayoutNavItems(bool horizontal)
+    {
+        _navHost.Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical;
+        _navBottom.Orientation = horizontal ? Orientation.Horizontal : Orientation.Vertical;
+        _navHost.Spacing = 4;
+        _navBottom.Spacing = 4;
+
+        _navGrid.Clear();
+        _navGrid.RowDefinitions.Clear();
+        _navGrid.ColumnDefinitions.Clear();
+        _navGrid.RowSpacing = 0;
+        _navGrid.ColumnSpacing = horizontal ? 10 : 0;
+
+        if (horizontal)
+        {
+            _navHost.HorizontalAlignment = HAlign.Left;
+            _navBottom.HorizontalAlignment = HAlign.Left;
+            _navGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+            _navGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+            Grid.SetColumn(_navHost, 0);
+            Grid.SetColumn(_navBottom, 1);
+            _navGrid.Add(_navHost);
+            _navGrid.Add(_navBottom);
+        }
+        else
+        {
+            _navGrid.RowDefinitions.Add(new RowDefinition(GridLength.Star()));
+            _navGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            Grid.SetRow(_navHost, 0);
+            Grid.SetRow(_navBottom, 1);
+            _navGrid.Add(_navHost);
+            _navGrid.Add(_navBottom);
+        }
+    }
+
+    // ----- 拖拽：按下记起点，移动超过阈值才进入拖拽（否则还当点击），松手按最近的边停靠 -----
+
+    private static Point PointerInRoot(Element element, PointerEventArgs e)
+    {
+        var origin = element.OriginInRoot();
+        return new Point(origin.X + e.Position.X, origin.Y + e.Position.Y);
+    }
+
+    internal void NavPointerDown(Element source, PointerEventArgs e)
+    {
+        _navDragSource = source;
+        _navDragging = false;
+        _navDragStart = PointerInRoot(source, e);
+        _navDragPointer = _navDragStart;
+    }
+
+    internal void NavPointerMove(Element source, PointerEventArgs e)
+    {
+        if (!ReferenceEquals(source, _navDragSource))
+            return;
+
+        var point = PointerInRoot(source, e);
+        _navDragPointer = point;
+
+        var dx = point.X - _navDragStart.X;
+        var dy = point.Y - _navDragStart.Y;
+
+        if (!_navDragging)
+        {
+            if (Math.Abs(dx) < NavDragThreshold && Math.Abs(dy) < NavDragThreshold)
+                return;
+
+            _navDragging = true;
+        }
+
+        // 拖动期间只挪绘制偏移：不重排整棵树，松手后一步归位
+        _navPane.RenderOffset = new Point(dx, dy);
+    }
+
+    /// <summary>松手。返回 true 表示这次是拖拽（调用方别把它当点击）。</summary>
+    internal bool NavPointerUp(Element source, PointerEventArgs e)
+    {
+        if (!ReferenceEquals(source, _navDragSource))
+            return false;
+
+        _navDragSource = null;
+        if (!_navDragging)
+            return false;
+
+        _navDragging = false;
+        _navDragPointer = PointerInRoot(source, e);
+        var side = PickNavDock(_navDragPointer);
+        ApplyNavDock(side, save: true);
+        return true;
+    }
+
+    /// <summary>离指针最近的那条边就是新停靠边；标题栏那一小条不算顶部区域。</summary>
+    private string PickNavDock(Point pointer)
+    {
+        var width = Math.Max(1, App.ClientSize.Width);
+        var height = Math.Max(1, App.ClientSize.Height);
+        var top = Theme.Current.TitleBarHeight;
+
+        var dLeft = pointer.X;
+        var dRight = width - pointer.X;
+        var dTop = pointer.Y - top;
+        var dBottom = height - pointer.Y;
+
+        var best = "Left";
+        var min = dLeft;
+        if (dRight < min) { min = dRight; best = "Right"; }
+        if (dTop < min) { min = dTop; best = "Top"; }
+        if (dBottom < min) { best = "Bottom"; }
+
+        return best;
     }
 
     private void OnThemeChanged() => Ui.Post(() =>
@@ -1104,11 +1344,12 @@ public sealed class Shell
     // ===== 壁纸 =====
 
     /// <summary>
-    /// 按当前背景配置刷底层：无 / 纯色 / 图片。
+    /// 按当前背景配置刷底层：无 / 纯色 / 图片 / 动态壁纸。
     ///
     /// <para>
     /// 图片模式的壁纸压在第一层、遮罩压在上面，遮罩不透明度 = 基础值 + 暗角，
     /// 这样「暗角」滑块在没有独立渐变层的情况下也真的看得见效果。
+    /// 动态壁纸的遮罩薄一半：压太厚动画就只剩一团灰了。
     /// </para>
     /// </summary>
     private void ApplyBackgroundVisual()
@@ -1119,6 +1360,8 @@ public sealed class Shell
         if (message is null || message.Mode == "None")
         {
             _wallpaper.IsVisible = false;
+            _dynamicWallpaper.Stop();
+            _dynamicWallpaper.IsVisible = false;
             _wallpaperScrim.IsVisible = false;
             Root.Background = theme.Canvas;
             return;
@@ -1127,11 +1370,32 @@ public sealed class Shell
         if (message.Mode == "Color")
         {
             _wallpaper.IsVisible = false;
+            _dynamicWallpaper.Stop();
+            _dynamicWallpaper.IsVisible = false;
             _wallpaperScrim.IsVisible = false;
             Root.Background = SettingsService.TryParseColor(message.ColorHex, out var color) ? color : theme.Canvas;
             return;
         }
 
+        if (message.Mode == "Dynamic")
+        {
+            _wallpaper.IsVisible = false;
+            Root.Background = theme.Canvas;
+
+            _dynamicWallpaper.IsVisible = true;
+            _dynamicWallpaper.Opacity = Math.Clamp(message.Opacity, 0.05, 1);
+            // 性能模式 / 关动效 / 离屏截图：只画一帧，不启动帧定时器
+            var play = !_motionless && Motion.AnimationEnabled && !SettingsService.Current.PerformanceMode;
+            _dynamicWallpaper.SetSource(message.DynamicId, play);
+
+            var dynAlpha = (byte)Math.Clamp(120 + message.Vignette * 90, 96, 210);
+            _wallpaperScrim.Background = theme.Canvas.WithAlpha(dynAlpha);
+            _wallpaperScrim.IsVisible = true;
+            return;
+        }
+
+        _dynamicWallpaper.Stop();
+        _dynamicWallpaper.IsVisible = false;
         Root.Background = theme.Canvas;
 
         var path = string.IsNullOrWhiteSpace(message.ImagePath) ? DefaultWallpaperPath : message.ImagePath;

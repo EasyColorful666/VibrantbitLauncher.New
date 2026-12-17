@@ -168,6 +168,20 @@ internal static class UiSettings
         d["向四角压暗，把视线收拢到中间。深色壁纸上效果最明显"] =
             "Darkens the corners to pull your eye to the middle. Most noticeable on dark wallpapers.";
         d["动态背景"] = "Animated background";
+        d["无"] = "None";
+        d["图片"] = "Image";
+        d["动态壁纸"] = "Live wallpaper";
+        d["跟随壁纸主题色"] = "Match accent to wallpaper";
+        d["自动从当前壁纸（含动态壁纸）里挑主色当强调色，换壁纸后重新识别"] =
+            "Automatically pick the dominant color of the current wallpaper (live ones included) as the accent, and read it again whenever the wallpaper changes";
+        d["极光"] = "Aurora";
+        d["星云"] = "Nebula";
+        d["流光"] = "Flow";
+        d["选择动图…"] = "Choose animation…";
+        d["动图：{0}"] = "Animation: {0}";
+        d["内置极光 / 星云 / 流光，也可以选本地 GIF 或动态 WebP"] =
+            "Built-in Aurora / Nebula / Flow, or pick a local GIF or animated WebP";
+        d["动态壁纸已更换"] = "Live wallpaper changed";
 
         // ===== 设置 · 动效 =====
         d["动效"] = "Motion";

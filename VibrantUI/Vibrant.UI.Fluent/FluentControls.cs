@@ -191,6 +191,16 @@ public class NavItem : Element
             Click?.Invoke();
     }
 
+    /// <summary>撤销按下态且不触发 Click（拖拽松手走这条路，导航项当把手用时不切页）。</summary>
+    public void CancelPress()
+    {
+        if (!_pressed)
+            return;
+
+        _pressed = false;
+        InvalidateRender();
+    }
+
     protected override void RenderCore(RenderContext ctx)
     {
         var theme = Theme.Current;

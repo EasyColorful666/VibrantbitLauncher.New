@@ -81,11 +81,14 @@ namespace VibrantbitLauncher.Services
         /// 侧边导航栏是否收成「只留图标」的紧凑形态。
         ///
         /// <para>
-        /// 用户点标题栏左上角的抽屉按钮切换一次就记住一次。这是对界面的长期偏好
-        /// （小屏 / 分屏用户会一直收着），不是「这一次的临时观感」，所以要跨启动保留。
+        /// 历史字段：导航栏现在固定收起（悬浮玻璃舱形态），不再提供展开按钮。
+        /// 保留字段只为老配置能正常读出来。
         /// </para>
         /// </summary>
         public bool NavigationCompact { get; set; }
+
+        /// <summary>悬浮导航栏停靠在哪一边：Left / Right / Top / Bottom。</summary>
+        public string NavigationDock { get; set; } = "Left";
 
         /// <summary>
         /// 性能模式：为低配电脑（尤其是 Windows 7 x86 老机器）关闭一切「好看但费性能」的效果。
@@ -177,8 +180,17 @@ namespace VibrantbitLauncher.Services
         public bool HighContrast { get; set; }
 
         // ===== 外观 · 背景 =====
-        /// <summary>背景模式：None（无）/ Color（纯色）/ Image（图片或内置壁纸）。</summary>
+        /// <summary>背景模式：None（无）/ Color（纯色）/ Image（图片或内置壁纸）/ Dynamic（动态壁纸）。</summary>
         public string BackgroundMode { get; set; } = "None";
+
+        /// <summary>动态壁纸：内置 id（aurora / nebula / flow）或动图文件（GIF / 动态 WebP）的绝对路径。</summary>
+        public string DynamicWallpaperId { get; set; } = "aurora";
+
+        /// <summary>
+        /// 主题色是否自动跟随壁纸：从当前壁纸（内置 / 自定义图片 / 动态壁纸）里识别主色。
+        /// 手动挑预设色或填色值会把它关掉。
+        /// </summary>
+        public bool AccentFollowsWallpaper { get; set; } = true;
 
         /// <summary>纯色背景的颜色（仅 BackgroundMode 为 Color 时生效）。</summary>
         public string BackgroundColor { get; set; } = "#FF12161C";
@@ -854,9 +866,11 @@ namespace VibrantbitLauncher.Services
                 nameof(AppSettings.Theme),
                 nameof(AppSettings.AccentColor),
                 nameof(AppSettings.AccentColorEnd), nameof(AppSettings.UseAccentGradient),
+                nameof(AppSettings.AccentFollowsWallpaper),
                 nameof(AppSettings.BackgroundMode), nameof(AppSettings.BackgroundColor),
                 nameof(AppSettings.BackgroundImageOpacity), nameof(AppSettings.BackgroundBlur),
                 nameof(AppSettings.BackgroundVignette), nameof(AppSettings.BackgroundAnimated),
+                nameof(AppSettings.DynamicWallpaperId),
                 nameof(AppSettings.AnimationLevel), nameof(AppSettings.PageTransition),
                 nameof(AppSettings.AnimationSpeed), nameof(AppSettings.FontScale),
                 nameof(AppSettings.HighContrast)
@@ -950,7 +964,7 @@ namespace VibrantbitLauncher.Services
         public static void ApplyBackground()
         {
             var mode = Current.BackgroundMode;
-            if (mode is not ("None" or "Color" or "Image"))
+            if (mode is not ("None" or "Color" or "Image" or "Dynamic"))
                 mode = "Image";
 
             WeakReferenceMessenger.Default.Send(new BackgroundChangedMessage(
@@ -960,7 +974,57 @@ namespace VibrantbitLauncher.Services
                 ColorHex: Current.BackgroundColor,
                 Blur: Math.Clamp(Current.BackgroundBlur, 0, 1),
                 Vignette: Math.Clamp(Current.BackgroundVignette, 0, 1),
-                Animated: Current.BackgroundAnimated));
+                Animated: Current.BackgroundAnimated,
+                DynamicId: mode == "Dynamic" ? DynamicArt.Resolve(Current.DynamicWallpaperId) : null));
+
+            // 换了壁纸 / 切了背景类型，主题色跟着壁纸重新识别一次（手动模式不受影响）
+            ApplyWallpaperAccent();
+        }
+
+        /// <summary>当前壁纸的来源标识（取色用）；没有壁纸（无 / 纯色）返回 null。</summary>
+        public static string? WallpaperAccentSource()
+        {
+            switch (Current.BackgroundMode)
+            {
+                case "Image":
+                    // 路径为空时主窗口会用默认内置壁纸，这里保持同一份判定
+                    return string.IsNullOrWhiteSpace(Current.BackgroundImagePath)
+                        ? "/Assets/bg1.jpg"
+                        : Current.BackgroundImagePath;
+                case "Dynamic":
+                    return "dynamic:" + DynamicArt.Resolve(Current.DynamicWallpaperId);
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// 壁纸识别主题色：开了「跟随壁纸」、当前背景是图片或动态壁纸时，
+        /// 从壁纸里认出主色并应用到强调色。取不到颜色就保持原样。
+        /// </summary>
+        public static void ApplyWallpaperAccent(bool force = false)
+        {
+            if (!Current.AccentFollowsWallpaper)
+                return;
+
+            var source = WallpaperAccentSource();
+            if (source is null)
+                return;
+
+            var color = WallpaperTheme.Extract(source);
+            if (color is not { } accent)
+                return;
+
+            var hex = ColorToString(accent);
+            if (!force && string.Equals(Current.AccentColor, hex, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            Current.AccentColor = hex;
+            Current.AccentColorEnd = hex;
+            ApplyTheme();
+            Save();
+
+            Serilog.Log.Information("壁纸主题色已识别：{Hex}（{Source}）", hex, source);
         }
 
         public static bool TryParseColor(string value, out Color color)

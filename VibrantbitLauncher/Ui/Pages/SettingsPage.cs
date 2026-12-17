@@ -34,8 +34,8 @@ public sealed class SettingsPage : ShellPage
     private static readonly string[] ThemeKeys = { "Light", "Dark", "System" };
     private static readonly string[] ThemeLabels = { "亮色", "暗色", "跟随系统" };
 
-    private static readonly string[] BackgroundKeys = { "None", "Color", "Image" };
-    private static readonly string[] BackgroundLabels = { "无", "纯色", "图片" };
+    private static readonly string[] BackgroundKeys = { "None", "Color", "Image", "Dynamic" };
+    private static readonly string[] BackgroundLabels = { "无", "纯色", "图片", "动态壁纸" };
 
     private static readonly string[] DownloadSourceKeys = { "Auto", "Mirror", "Official", "Custom" };
     private static readonly string[] DownloadSourceLabels = { "自动", "镜像", "官方", "自定义" };
@@ -436,6 +436,7 @@ public sealed class SettingsPage : ShellPage
                     return;
                 }
 
+                settings.AccentFollowsWallpaper = false;
                 settings.AccentColor = text.ToUpperInvariant();
                 settings.AccentColorEnd = settings.AccentColor;
                 SettingsService.Save();
@@ -444,6 +445,14 @@ public sealed class SettingsPage : ShellPage
 
             return Row("自定义颜色", "填 #RRGGBB 或 #AARRGGBB", box);
         }, "主题色 自定义 十六进制 hex"));
+
+        accent.Rows.Add(new RowDef("跟随壁纸主题色", "自动从当前壁纸（含动态壁纸）里挑主色当强调色，换壁纸后重新识别",
+            () => Toggle(settings.AccentFollowsWallpaper, v =>
+            {
+                settings.AccentFollowsWallpaper = v;
+                SettingsService.Save();
+                SettingsService.ApplyWallpaperAccent(force: true);
+            }), "主题色 跟随 壁纸 自动 识别 取色"));
 
         var background = new SectionDef { Caption = "背景" };
 
@@ -494,6 +503,9 @@ public sealed class SettingsPage : ShellPage
 
             return Row("内置壁纸", "四张随程序带的内置背景", combo);
         }, "壁纸 背景 图片 更换"));
+
+        background.Rows.Add(new RowDef("动态壁纸", "内置极光 / 星云 / 流光，也可以选本地 GIF 或动态 WebP",
+            () => DynamicWallpaperRow(), "动态壁纸 动图 gif webp 极光 星云 流光 动画"));
 
         background.Rows.Add(new RowDef("背景不透明度", "壁纸压得越透，界面上的字越清楚",
             () => Slider(settings.BackgroundImageOpacity * 100, 10, 100, 5, v => $"{v:0}%",
@@ -557,7 +569,7 @@ public sealed class SettingsPage : ShellPage
         {
             Name = "外观",
             Icon = IconPaths.Preview,
-            Keywords = "外观 主题 颜色 背景 壁纸 动画 字体 语言 性能",
+            Keywords = "外观 主题 颜色 背景 壁纸 动态壁纸 动图 gif 动画 字体 语言 性能",
             Sections = { theme, accent, background, motion, display }
         };
     }
@@ -1177,6 +1189,64 @@ public sealed class SettingsPage : ShellPage
         return strip;
     }
 
+    private static Element DynamicWallpaperRow()
+    {
+        var settings = SettingsService.Current;
+        var current = DynamicArt.Resolve(settings.DynamicWallpaperId);
+        var isFile = DynamicArt.IsFile(current);
+        var builtinIndex = Array.FindIndex(DynamicArt.Builtins, b => b.Id == current);
+
+        var combo = new ComboBox { Width = 200, Placeholder = "选择动态壁纸" };
+        foreach (var art in DynamicArt.Builtins)
+            combo.Items.Add(art.Name);
+        combo.Items.Add("选择动图…");
+
+        var previousIndex = isFile ? -1 : (builtinIndex >= 0 ? builtinIndex : 0);
+        if (isFile)
+            combo.Placeholder = $"动图：{Path.GetFileName(current)}";
+        combo.SelectedIndex = previousIndex;
+
+        var reverting = false;
+        combo.SelectionChanged += async i =>
+        {
+            if (reverting)
+                return;
+
+            if (i >= 0 && i < DynamicArt.Builtins.Length)
+            {
+                settings.DynamicWallpaperId = DynamicArt.Builtins[i].Id;
+                settings.BackgroundMode = "Dynamic";
+                SettingsService.Save();
+                SettingsService.ApplyBackground();
+                return;
+            }
+
+            if (i != DynamicArt.Builtins.Length)
+                return;
+
+            var path = AppServices.FilePicker is { } picker
+                ? await picker.PickFileAsync("选择动态壁纸（GIF / 动态 WebP）", "gif", "webp", "png", "jpg", "jpeg")
+                : null;
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                // 取消选择：把下拉框还原到原来的项，别再触发一次回调
+                reverting = true;
+                combo.SelectedIndex = previousIndex;
+                reverting = false;
+                return;
+            }
+
+            settings.DynamicWallpaperId = path;
+            settings.BackgroundMode = "Dynamic";
+            SettingsService.Save();
+            SettingsService.ApplyBackground();
+            Toast("动态壁纸已更换");
+        };
+
+        return Row("动态壁纸", "内置极光 / 星云 / 流光，也可以选本地 GIF 或动态 WebP", combo);
+    }
+
     private static Element AccentSwatchesRow()
     {
         var settings = SettingsService.Current;
@@ -1206,7 +1276,7 @@ public sealed class SettingsPage : ShellPage
             content.Add(swatch);
             content.Add(name);
 
-            var selected = string.Equals(preset.Primary, settings.AccentColor, StringComparison.OrdinalIgnoreCase);
+            var selected = !settings.AccentFollowsWallpaper && string.Equals(preset.Primary, settings.AccentColor, StringComparison.OrdinalIgnoreCase);
             var button = new Button
             {
                 Content = content,
@@ -1218,9 +1288,10 @@ public sealed class SettingsPage : ShellPage
 
             button.Click += () =>
             {
-                if (string.Equals(settings.AccentColor, preset.Primary, StringComparison.OrdinalIgnoreCase))
+                if (!settings.AccentFollowsWallpaper && string.Equals(settings.AccentColor, preset.Primary, StringComparison.OrdinalIgnoreCase))
                     return;
 
+                settings.AccentFollowsWallpaper = false;
                 settings.AccentColor = preset.Primary;
                 settings.AccentColorEnd = preset.GradientEnd;
                 SettingsService.Save();

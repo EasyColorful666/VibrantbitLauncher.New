@@ -14,43 +14,21 @@
   <AuroraBackdrop x:Name="Aurora" />
 
   <!--
-      第 2 层：应用本体。
-      标题栏与侧栏共用一条"轨道色"，内容区留白 —— 这是原版纸面布局的分层方式：
-      外壳是横带 + 侧栏，内容才是纸。
+      标题栏：全宽 44 高，左右两端分别是品牌与窗口按钮。
+      导航栏不再是贴着窗口边的固定侧栏 —— 它是可拖拽停靠的悬浮玻璃舱，
+      由 Shell 在代码里创建并定位（四边停靠 + 与窗口保持固定间距）。
   -->
-  <DockPanel>
+  <Border x:Name="RailBar" VerticalAlignment="Top" Height="44" Classes="rail">
+    <TitleBar x:Name="Title" Title="" />
+  </Border>
 
-    <!--
-      标题栏分两段（和原版一致）：左端是侧栏抽屉按钮，右边才是标题栏本体。
-      按钮必须放在标题栏这一行而不是侧栏里：侧栏收起后自身会隐藏，按钮跟着消失就再也点不回来。
-    -->
-    <Border x:Name="RailBar" DockPanel.Dock="Top" Height="44" Classes="rail">
-      <DockPanel>
-        <Button x:Name="NavDrawerButton" DockPanel.Dock="Left" Width="64" Height="44"
-                Classes="subtle" Click="OnToggleNavDrawer"
-                ToolTip="收起侧栏" HorizontalAlignment="Left" VerticalAlignment="Center"
-                IconData="M1.5 2.5 H14.5 V13.5 H1.5 Z M6.5 2.5 V13.5" />
-        <!--  只留一份文字：Leading 里放图标 + VibrantbitLauncher。
-              TitleBar 自带的 Title 再写一遍会在旁边画出第二份灰色小字。  -->
-        <TitleBar x:Name="Title" Title="" />
-      </DockPanel>
-    </Border>
-
-    <Border x:Name="NavPane" DockPanel.Dock="Left" Width="184" Classes="rail">
-      <DockPanel Margin="10,8,10,10">
-        <StackPanel x:Name="NavBottom" DockPanel.Dock="Bottom" Spacing="2" />
-        <StackPanel x:Name="NavHost" Spacing="2" />
-      </DockPanel>
-    </Border>
-
-    <!--
-        页面宿主：不包 ScrollViewer。
-        每个页面自己决定滚哪里（启动页是右栏单独滚，设置页是整页滚），
-        外面再套一层会让内层滚动拿到无限高度、彻底失效。
-    -->
-    <Border x:Name="PageInner" />
-
-  </DockPanel>
+  <!--
+      页面宿主：不包 ScrollViewer。
+      每个页面自己决定滚哪里（启动页是右栏单独滚，设置页是整页滚），
+      外面再套一层会让内层滚动拿到无限高度、彻底失效。
+      左右/上下留白由 Shell.ApplyNavDock 按导航舱停靠的位置补。
+  -->
+  <Border x:Name="PageInner" Margin="0,44,0,0" />
 
   <!--  轻提示：右下角，必须在页面之上，且用 StackPanel 才能真正纵向堆叠  -->
   <StackPanel x:Name="ToastHost"

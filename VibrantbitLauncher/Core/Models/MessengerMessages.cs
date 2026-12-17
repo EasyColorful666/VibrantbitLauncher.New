@@ -10,6 +10,7 @@ namespace VibrantbitLauncher.Models
     /// 背景图变更通知（设置页 → 主窗口）。
     /// ImagePath 为空表示恢复纯 Mica 底；可以是本地绝对路径，也可以是内置壁纸的资源 URI。
     /// Opacity 为 0.05 ~ 1.0 的显示不透明度。
+    /// Mode 取值 None / Color / Image / Dynamic；Dynamic 时 <paramref name="DynamicId"/> 是内置 id 或动图路径。
     /// </summary>
     public sealed record BackgroundChangedMessage(
         string? ImagePath,
@@ -18,7 +19,8 @@ namespace VibrantbitLauncher.Models
         string ColorHex = "#FF12161C",
         double Blur = 0,
         double Vignette = 0,
-        bool Animated = false);
+        bool Animated = false,
+        string? DynamicId = null);
 
     /// <summary>
     /// 本地实例列表发生变化（装了整合包 / 装了新版本 / 删了版本）。
