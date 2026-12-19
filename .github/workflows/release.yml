@@ -147,10 +147,12 @@ jobs:
             # 命令行 -p: 是全局属性，优先级高于 pubxml 里的同名属性，
             # 所以 Version / PublishDir / 密钥都能安全覆盖；
             # RID 交给 pubxml 定（本地同样用法，产物已验证）。
+            # PublishDir 必须是绝对路径：相对路径会被 MSBuild 按「项目目录」解析，
+            # 产物会落进 VibrantbitLauncher/out/ 而不是仓库根的 out/（第一跑踩过）。
             dotnet publish "$PROJECT" \
               -p:PublishProfile=win-x64-min \
               -p:Version=${{ steps.meta.outputs.version }} \
-              -p:PublishDir=out/win-x64/ \
+              -p:PublishDir="$GITHUB_WORKSPACE/out/win-x64/" \
               ${EXTRA} \
               --nologo
           else
