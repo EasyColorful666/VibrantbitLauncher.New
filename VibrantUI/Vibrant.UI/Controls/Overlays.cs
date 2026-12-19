@@ -267,7 +267,9 @@ public class Popup : Element
     /// </summary>
     public override bool Tick(double dt)
     {
-        var alive = _child?.Tick(dt) ?? false;
+        // _child 已通过 VisualChildren 暴露给 Application.TickTree，由它统一 tick；
+        // 这里只管自己的进场动画，再 tick 子树就是翻倍速。
+        var alive = false;
 
         if (Intro != PopupIntro.None && Motion.AnimationEnabled && !Motion.Instant && _introT < 1)
         {

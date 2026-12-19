@@ -45,6 +45,7 @@ public sealed class Win32Backend : WindowBackend
     private double _scale = 1;
     private bool _closed;
     private bool _trackingLeave;
+    private bool _cornerRegionApplied;
     private CursorKind _cursor = CursorKind.Arrow;
     private Point _imeCaret;
 
@@ -225,6 +226,7 @@ public sealed class Win32Backend : WindowBackend
 
         _scale = scale;
         EnsureSurface();
+        ApplyWindowCorner();
 
         ShowWindow(_hwnd, SW_SHOW);
         UpdateWindow(_hwnd);
@@ -653,7 +655,73 @@ public sealed class Win32Backend : WindowBackend
 
     public override void SetTitle(string title) => SetWindowText(_hwnd, title);
 
+    // ===== 窗口圆角 =====
+
+    private const int DwmwaWindowCornerPreference = 33;
+    private const int DwmcpDoNotRound = 1;
+    private const int DwmcpRound = 2;
+    private const int CornerRadiusDip = 10;
+
+    /// <summary>
+    /// 自绘无边框窗口的圆角：Win11 交给 DWM 做（带抗锯齿，最大化自动变直角），
+    /// Win10 没有这条属性，退回用 GDI 圆角区域裁剪。两条路都失败也只当没圆角，不影响窗口。
+    /// </summary>
+    private void ApplyWindowCorner()
+    {
+        if (_hwnd == IntPtr.Zero || _chrome != ChromeStyle.Custom)
+            return;
+
+        var round = !IsZoomed(_hwnd);
+        var pref = round ? DwmcpRound : DwmcpDoNotRound;
+        var hr = DwmSetWindowAttribute(_hwnd, DwmwaWindowCornerPreference, ref pref, sizeof(int));
+
+        if (hr == 0)
+        {
+            // Win11 已经接管；如果之前走过 Win10 的区域裁剪，要摘掉
+            if (_cornerRegionApplied)
+            {
+                SetWindowRgn(_hwnd, IntPtr.Zero, true);
+                _cornerRegionApplied = false;
+            }
+
+            return;
+        }
+
+        if (!round)
+        {
+            if (_cornerRegionApplied)
+            {
+                SetWindowRgn(_hwnd, IntPtr.Zero, true);
+                _cornerRegionApplied = false;
+            }
+
+            return;
+        }
+
+        GetWindowRect(_hwnd, out var rect);
+        var w = Math.Max(1, rect.Right - rect.Left);
+        var h = Math.Max(1, rect.Bottom - rect.Top);
+        var radius = Math.Max(4, (int)Math.Round(CornerRadiusDip * Math.Max(1, _scale)));
+        var rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
+        if (rgn == IntPtr.Zero)
+            return;
+
+        if (SetWindowRgn(_hwnd, rgn, true) == 0)
+        {
+            DeleteObject(rgn);
+            return;
+        }
+
+        _cornerRegionApplied = true;
+    }
+
     public override void Invalidate() => InvalidateRect(_hwnd, IntPtr.Zero, false);
+
+    public override void Wake()
+    {
+        if (_hwnd != IntPtr.Zero)
+            PostMessageW(_hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero);
+    }
 
     public override void Run(Func<bool> idle)
     {
@@ -671,11 +739,18 @@ public sealed class Win32Backend : WindowBackend
 
                 TranslateMessage(ref msg);
                 DispatchMessage(ref msg);
+
+                if (msg.message == WM_PAINT)
+                    break;
             }
 
             if (_closed)
                 break;
 
+            // 画完一帧就回去跑 idle()（排空投递队列 + 推进动画 + 消费帧请求）。
+            // 不能在这里把队列里的消息一口气全处理完：动态壁纸每 40ms 就要一帧，
+            // 而一帧画 50ms 时 WM_PAINT 永远排不完，OnFrame 会被饿死 ——
+            // 表现就是壁纸时间不前进、页面转场的 Tick 不跑、整页停在 Opacity=0。
             var wantsFrame = idle();
             var timeout = hadMessage || wantsFrame ? 1u : 16u;
             MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, timeout, QS_ALLINPUT, 0);
@@ -1327,6 +1402,7 @@ public sealed class Win32Backend : WindowBackend
 
             case WM_SIZE:
                 self.UpdateClientMetrics();
+                self.ApplyWindowCorner();
                 return IntPtr.Zero;
 
             case WM_PAINT:
@@ -1524,6 +1600,7 @@ public sealed class Win32Backend : WindowBackend
                 // WM_SIZE，于是 _scale 换了、客户区逻辑尺寸却没重算 —— 布局还是旧尺寸、
                 // 渲染按新比例放大，画面整体偏移被切，非要手动拖一下窗口才恢复。
                 self.UpdateClientMetrics();
+                self.ApplyWindowCorner();
                 return IntPtr.Zero;
             }
 
@@ -1620,4 +1697,13 @@ public sealed class Win32Backend : WindowBackend
 
     [DllImport("user32.dll")]
     private static extern bool MoveWindow(IntPtr hWnd, int x, int y, int w, int h, bool repaint);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
 }

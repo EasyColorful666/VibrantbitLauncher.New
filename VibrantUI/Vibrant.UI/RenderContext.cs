@@ -252,8 +252,10 @@ public sealed class RenderContext
         if (dest.Width <= 0 || dest.Height <= 0 || opacity <= 0)
             return;
 
+        // 只用双线性，不要 MipmapMode.Linear：Skia 的 CPU 后端遇到没带 mipmap 的图
+        // 会在每次绘制时现建一整条 mipmap 链 —— 整窗背景图每帧贴一次就是十几毫秒。
         _fill.Color = new SKColor(255, 255, 255, (byte)Math.Clamp(Math.Round(opacity * 255), 0, 255));
-        Canvas.DrawImage(image, ToSk(dest), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), _fill);
+        Canvas.DrawImage(image, ToSk(dest), BilinearSampling, _fill);
     }
 
     /// <summary>把图片按 Uniform / Fill 摆进目标矩形（等比缩放，居中留白）。</summary>
@@ -302,6 +304,8 @@ public sealed class RenderContext
     }
 
     public static SKColor ToSk(Color c) => new(c.R, c.G, c.B, c.A);
+
+    private static readonly SKSamplingOptions BilinearSampling = new(SKFilterMode.Linear);
 
     public static SKRect ToSk(Rect r) => new((float)r.X, (float)r.Y, (float)r.Right, (float)r.Bottom);
 }

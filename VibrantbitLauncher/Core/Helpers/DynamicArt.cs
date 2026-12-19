@@ -6,9 +6,10 @@ namespace VibrantbitLauncher.Helpers;
 /// 内置动态壁纸的画法。
 ///
 /// <para>
-/// 不做视频解码：三套动态壁纸都是纯 SkiaSharp 的渐变与光斑（极光 / 星云 / 流光），
-/// 每帧只画一块底色和几个径向 / 线性渐变，软件渲染也能跑。每套都有自己的主色调，
-/// 主题色识别会把一帧样张当真壁纸来取色（见 <see cref="WallpaperTheme"/>），不是写死的。
+/// 不做视频解码：「流光」是纯 SkiaSharp 的渐变与光带，每帧只画一块底色和几条线性渐变，
+/// 软件渲染也能跑；「网格扭曲」的仿真与绘制在 <see cref="DynamicWallpaper"/> 里（要跟着指针动），
+/// 这里只负责 id / 名字 / 取色样张。主题色识别会把一帧样张当真壁纸来取色
+/// （见 <see cref="WallpaperTheme"/>），不是写死的。
 /// </para>
 /// </summary>
 public static class DynamicArt
@@ -16,19 +17,21 @@ public static class DynamicArt
     /// <summary>内置动态壁纸表：id（写进设置）与设置页里的名字。</summary>
     public static readonly (string Id, string Name)[] Builtins =
     {
-        ("aurora", "极光"),
-        ("nebula", "星云"),
+        ("grid", "网格扭曲"),
         ("flow", "流光"),
     };
 
-    public const string DefaultId = "aurora";
+    /// <summary>网格扭曲壁纸要扭的那张图：Shell 每次刷背景时同步过来（图片壁纸路径或默认壁纸）。</summary>
+    public static string? GridImagePath;
+
+    public const string DefaultId = "grid";
 
     /// <summary>是不是内置动态壁纸的 id。</summary>
-    public static bool IsBuiltin(string? id) => id is "aurora" or "nebula" or "flow";
+    public static bool IsBuiltin(string? id) => id is "grid" or "flow";
 
     /// <summary>
     /// 把配置里存的值规整成「内置 id」或「动图文件路径」。
-    /// 空值 / 不认识的内置 id / 名字（"极光"）都尽量认回来，认不回来就当文件路径。
+    /// 旧版存过的极光 / 星云已经下架，统一并回流光；认不回来就当文件路径。
     /// </summary>
     public static string Resolve(string? raw)
     {
@@ -36,6 +39,9 @@ public static class DynamicArt
             return DefaultId;
 
         var value = raw.Trim();
+        if (value is "aurora" or "nebula" or "极光" or "星云")
+            return "flow";
+
         if (IsBuiltin(value))
             return value;
 
@@ -65,7 +71,7 @@ public static class DynamicArt
         return string.IsNullOrEmpty(file) ? value : file;
     }
 
-    /// <summary>画一帧。尺寸是逻辑像素，时间单位秒。</summary>
+    /// <summary>画一帧。尺寸是逻辑像素，时间单位秒。网格扭曲不走这里（要仿真状态，见 DynamicWallpaper）。</summary>
     public static void Paint(SKCanvas canvas, string? raw, float w, float h, double time)
     {
         if (w < 2 || h < 2)
@@ -73,18 +79,7 @@ public static class DynamicArt
 
         canvas.Save();
         canvas.ClipRect(SKRect.Create(0, 0, w, h));
-        switch (Resolve(raw))
-        {
-            case "nebula":
-                PaintNebula(canvas, w, h, time);
-                break;
-            case "flow":
-                PaintFlow(canvas, w, h, time);
-                break;
-            default:
-                PaintAurora(canvas, w, h, time);
-                break;
-        }
+        PaintFlow(canvas, w, h, time);
         canvas.Restore();
     }
 
@@ -98,97 +93,37 @@ public static class DynamicArt
 
         var canvas = surface.Canvas;
         canvas.Clear(SKColors.Black);
-        Paint(canvas, raw, width, height, 7.3);
-        using var image = surface.Snapshot();
-        return SKBitmap.FromImage(image);
-    }
 
-    // ===== 极光：极夜底 + 四条自下而上漫开的光幕 =====
-
-    private static void PaintAurora(SKCanvas canvas, float w, float h, double t)
-    {
-        FillBase(canvas, w, h, 0x05, 0x0A, 0x18, 0x0A, 0x1A, 0x2E, 0x07, 0x14, 0x26);
-
-        var bands = new (uint Color, double Phase, double Speed, double OffsetX, double Radius)[]
+        // 网格扭曲的主色调就是它扭的那张图：直接把图 cover 到样张上取色，
+        // 图缺失才退回流光的深底色。
+        if (Resolve(raw) == "grid")
         {
-            (0x2BE8B0, 0.0, 0.21, 0.24, 0.36),
-            (0x41A9FF, 1.9, 0.17, 0.56, 0.40),
-            (0x8E6BFF, 3.1, 0.14, 0.82, 0.32),
-            (0x4CE0C8, 4.4, 0.26, 0.42, 0.22),
-        };
-
-        foreach (var (color, phase, speed, offsetX, radius) in bands)
-        {
-            var cx = (float)(w * (offsetX + 0.09 * Math.Sin(t * speed + phase)));
-            var cy = (float)(h * (0.60 + 0.12 * Math.Sin(t * speed * 0.7 + phase * 1.7)));
-            var r = (float)(w * radius);
-
-            using var shader = SKShader.CreateRadialGradient(
-                new SKPoint(cx, cy), r,
-                new[] { Rgb(color, 80), Rgb(color, 38), Rgb(color, 0) },
-                new[] { 0f, 0.52f, 1f },
-                SKShaderTileMode.Clamp);
-            using var paint = new SKPaint { IsAntialias = true, Shader = shader, BlendMode = SKBlendMode.Plus };
-            canvas.DrawCircle(cx, cy, r, paint);
-        }
-
-        // 贴着顶部的冷色微光：光幕的"源头"
-        var topShade = SKShader.CreateLinearGradient(
-            new SKPoint(0, 0), new SKPoint(0, h * 0.5f),
-            new[] { Rgb(0x63FFE0, 26), Rgb(0x63FFE0, 0) },
-            new[] { 0f, 1f }, SKShaderTileMode.Clamp);
-        using (topShade)
-        using (var paint = new SKPaint { IsAntialias = true, Shader = topShade })
-            canvas.DrawRect(SKRect.Create(0, 0, w, h * 0.5f), paint);
-    }
-
-    // ===== 星云：深紫底 + 漂移的星云团 + 会闪的星点 =====
-
-    private static void PaintNebula(SKCanvas canvas, float w, float h, double t)
-    {
-        FillBase(canvas, w, h, 0x05, 0x04, 0x0E, 0x12, 0x0A, 0x2A, 0x0A, 0x06, 0x18);
-
-        var clouds = new (uint Color, double Phase, double Speed, double X, double Y, double Radius)[]
-        {
-            (0xC84BFF, 0.0, 0.13, 0.28, 0.40, 0.52),
-            (0x4B5BFF, 2.2, 0.11, 0.70, 0.55, 0.50),
-            (0xFF5C9E, 4.1, 0.16, 0.52, 0.26, 0.40),
-            (0x33E0FF, 5.3, 0.19, 0.20, 0.78, 0.34),
-        };
-
-        foreach (var (color, phase, speed, x, y, radius) in clouds)
-        {
-            var cx = (float)(w * (x + 0.06 * Math.Sin(t * speed + phase)));
-            var cy = (float)(h * (y + 0.07 * Math.Cos(t * speed * 0.8 + phase)));
-            var r = (float)(w * radius);
-
-            using var shader = SKShader.CreateRadialGradient(
-                new SKPoint(cx, cy), r,
-                new[] { Rgb(color, 70), Rgb(color, 30), Rgb(color, 0) },
-                new[] { 0f, 0.5f, 1f },
-                SKShaderTileMode.Clamp);
-            using var paint = new SKPaint { IsAntialias = true, Shader = shader, BlendMode = SKBlendMode.Plus };
-            canvas.DrawCircle(cx, cy, r, paint);
-        }
-
-        // 星点：固定随机种子 → 每帧同一批位置，只在亮度上呼吸
-        var rnd = new Random(20261207);
-        for (var i = 0; i < 110; i++)
-        {
-            var sx = (float)(rnd.NextDouble() * w);
-            var sy = (float)(rnd.NextDouble() * h);
-            var r = (float)(0.6 + rnd.NextDouble() * 1.4);
-            var phase = rnd.NextDouble() * Math.PI * 2;
-            var twinkle = 0.30 + 0.70 * (0.5 + 0.5 * Math.Sin(t * 1.4 + phase));
-
-            using var paint = new SKPaint
+            using var stream = WallpaperTheme.OpenSource(GridImagePath ?? string.Empty);
+            using var bitmap = stream is null ? null : SKBitmap.Decode(stream);
+            if (bitmap is not null)
             {
-                IsAntialias = true,
-                Color = new SKColor(255, 255, 255, (byte)Math.Clamp(twinkle * 200, 0, 255))
-            };
-            canvas.DrawCircle(sx, sy, r, paint);
+                var scale = Math.Max(width / (float)bitmap.Width, height / (float)bitmap.Height);
+                var drawW = bitmap.Width * scale;
+                var drawH = bitmap.Height * scale;
+                canvas.DrawBitmap(bitmap, SKRect.Create((width - drawW) / 2, (height - drawH) / 2, drawW, drawH));
+                using var image = surface.Snapshot();
+                return SKBitmap.FromImage(image);
+            }
         }
+
+        Paint(canvas, raw, width, height, 7.3);
+        using var fallback = surface.Snapshot();
+        return SKBitmap.FromImage(fallback);
     }
+
+    /// <summary>流光光带：颜色 / 相位 / 速度 / 纵向位置 / 高度（占高比）。</summary>
+    private static readonly (uint Color, double Phase, double Speed, double Y, double Height)[] FlowRibbons =
+    {
+        (0xFF8A4C, 0.0, 0.15, -0.25, 0.20),
+        (0xFF4F8B, 1.4, 0.12, -0.05, 0.22),
+        (0x5B7CFF, 2.8, 0.18, 0.16, 0.22),
+        (0x2BD9C4, 4.0, 0.14, 0.34, 0.18),
+    };
 
     // ===== 流光：近黑底 + 几条缓慢横移的斜向光带 =====
 
@@ -200,15 +135,7 @@ public static class DynamicArt
         canvas.Translate(w / 2, h / 2);
         canvas.RotateDegrees((float)(-24 + 5 * Math.Sin(t * 0.18)));
 
-        var ribbons = new (uint Color, double Phase, double Speed, double Y, double Height)[]
-        {
-            (0xFF8A4C, 0.0, 0.15, -0.25, 0.20),
-            (0xFF4F8B, 1.4, 0.12, -0.05, 0.22),
-            (0x5B7CFF, 2.8, 0.18, 0.16, 0.22),
-            (0x2BD9C4, 4.0, 0.14, 0.34, 0.18),
-        };
-
-        foreach (var (color, phase, speed, yRatio, heightRatio) in ribbons)
+        foreach (var (color, phase, speed, yRatio, heightRatio) in FlowRibbons)
         {
             var cx = (float)(w * 0.22 * Math.Sin(t * speed + phase));
             var bandH = (float)(h * 1.5 * heightRatio);

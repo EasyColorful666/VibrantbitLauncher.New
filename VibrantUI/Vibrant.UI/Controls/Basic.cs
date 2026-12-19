@@ -308,7 +308,8 @@ public class Border : Element
         }
     }
 
-    public override bool Tick(double dt) => Child?.Tick(dt) ?? false;
+    // Child 已通过 VisualChildren 暴露给 Application.TickTree，由它统一 tick；
+    // 这里不能再 tick 一遍（会翻倍速），见 Panel.Tick 处的注释。
 }
 
 public enum ImageStretch
@@ -375,9 +376,16 @@ public class Image : Element
 
         try
         {
-            var full = Path.IsPathRooted(path)
-                ? path
-                : Path.Combine(AppContext.BaseDirectory, path);
+            // "/Assets/bg1.jpg" 这类根相对路径在 Windows 上会被 Path.IsPathRooted 判成 rooted，
+            // 直接 File.Exists 永远是假（落在当前盘符根目录），结果磁盘和内嵌两条路都接不住。
+            // 约定：以 / 或 \ 开头的路径一律按「程序目录相对」处理；真正的绝对路径（C:\、\\server）照旧。
+            string full;
+            if (path[0] is '/' or '\\')
+                full = Path.Combine(AppContext.BaseDirectory, path.TrimStart('/', '\\'));
+            else if (Path.IsPathRooted(path))
+                full = path;
+            else
+                full = Path.Combine(AppContext.BaseDirectory, path);
 
             if (File.Exists(full))
                 return SKBitmap.Decode(full);
@@ -755,9 +763,6 @@ public class Button : Element
 
         if (alive)
             InvalidateRender();
-
-        if (_content is not null && _content.Tick(dt))
-            alive = true;
 
         return alive;
     }

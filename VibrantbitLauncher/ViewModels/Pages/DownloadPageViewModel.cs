@@ -11,7 +11,6 @@ namespace VibrantbitLauncher.ViewModels.Pages
     public class DownloadPageViewModel : ObservableObject
     {
         public List<IInstallEntry> installEntries = new();
-        private string mcFolder;
 
         ObservableCollection<McVersion> mcVersions = new ObservableCollection<McVersion>();
         public ObservableCollection<McVersion> McVersions

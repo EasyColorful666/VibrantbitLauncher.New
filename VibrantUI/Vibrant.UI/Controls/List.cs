@@ -22,17 +22,23 @@ public class ListView : Element
     private int _lastItemCount;
 
     /// <summary>
-    /// 飞入时每行的上移距离（px）。默认 24。
+    /// 飞入时每行的上移距离（px）。默认 32。
     ///
     /// <para>
     /// 设成 0 就只淡入不位移 —— 常驻在页面侧边的分类栏/子导航用这个：
     /// 那是"位置"不是"内容"，整列往上滑一下会让人以为整块在重新加载。
     /// </para>
     /// </summary>
-    public double FlyInOffset { get; set; } = 24;
+    public double FlyInOffset { get; set; } = 32;
+
+    /// <summary>逐项入场：每行的错开间隔（秒）。</summary>
+    private const double FlyInStagger = 0.03;
+
+    /// <summary>逐项入场：单行落定时长（秒）。</summary>
+    private const double FlyInDuration = 0.35;
 
     /// <summary>
-    /// 列表逐项入场：进页面时行按 20ms 间隔依次落定（24px 上移淡入，250ms，最多错开 12 行）。
+    /// 列表逐项入场：进页面时行按 30ms 间隔依次落定（32px 上移淡入，350ms，最多错开 12 行）。
     /// 由 Shell 在每次进场时调 PlayFlyIn() 启动；Motion.MovementEnabled 为 false 时不播。
     /// </summary>
     public void PlayFlyIn()
@@ -241,8 +247,8 @@ public class ListView : Element
             var y = Padding.Top + index * RowExtent - _offset;
             if (_flyInElapsed >= 0)
             {
-                // 逐项落定：每行 20ms 错开、250ms 落定，位移上限 24px（原版动效规范）。
-                var p = System.Math.Clamp((_flyInElapsed - System.Math.Min(index, 12) * 0.02) / 0.25, 0, 1);
+                // 逐项落定：每行 30ms 错开、350ms 落定，位移上限 FlyInOffset。
+                var p = System.Math.Clamp((_flyInElapsed - System.Math.Min(index, 12) * FlyInStagger) / FlyInDuration, 0, 1);
                 var eased = 1 - System.Math.Pow(1 - p, 3);
                 y += (1 - eased) * FlyInOffset;
             }
@@ -288,7 +294,7 @@ public class ListView : Element
         {
             if (_flyInElapsed >= 0)
             {
-                var p = System.Math.Clamp((_flyInElapsed - System.Math.Min(index, 12) * 0.02) / 0.25, 0, 1);
+                var p = System.Math.Clamp((_flyInElapsed - System.Math.Min(index, 12) * FlyInStagger) / FlyInDuration, 0, 1);
                 if (p <= 0)
                     continue;
                 if (p < 1)
@@ -471,7 +477,7 @@ public class ListView : Element
 
         if (_flyInElapsed >= 0)
         {
-            var max = System.Math.Min(Items.Count - 1, 12) * 0.02 + 0.25;
+            var max = System.Math.Min(Items.Count - 1, 12) * FlyInStagger + FlyInDuration;
             _flyInElapsed += dt;
             if (_flyInElapsed >= max)
                 _flyInElapsed = -1;

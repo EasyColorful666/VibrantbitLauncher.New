@@ -119,7 +119,8 @@ public static class Glass
     /// <summary>背后的像素压到几分之一。4 已经足够糊，再大就成马赛克了。</summary>
     private const int Downscale = 4;
 
-    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
+    // 同样不能用 MipmapMode.Linear：每次给整块背景现建 mipmap 比磨砂本身还贵。
+    private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear);
 
     /// <summary>缩小用的临时表面。尺寸就那几种，不缓存的话每帧都在分配 20 多个 surface。</summary>
     private static readonly Dictionary<(int W, int H), SKSurface> Pool = new();

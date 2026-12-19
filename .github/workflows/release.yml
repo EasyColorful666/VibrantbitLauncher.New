@@ -2,7 +2,7 @@
 # Vibrantbit Launcher — 多端并行构建 → GitHub Release
 #
 # 覆盖五个运行时目标，每个都在对应平台的 runner 上构建：
-#   Windows  win-x64
+#   Windows  win-x64   ← 走 Properties/PublishProfiles/win-x64-min.pubxml 最小体积发布
 #   Linux    linux-x64 / linux-arm64
 #   macOS    osx-arm64（Apple 芯片）/ osx-x64（Intel）
 #
@@ -15,17 +15,19 @@
 # 设计要点：
 #   1. **版本号以标签为准**，同时用 -p:Version 覆盖编译进程序集的版本，
 #      所以 exe 属性页里的版本、包名、Release 标题三者永远一致。
-#   2. **各平台并行**（matrix + fail-fast: false）：一个平台挂了，其余照常跑完，
+#   2. **Windows 走最小体积发布配置**（win-x64-min.pubxml）：框架依赖单文件 +
+#      原生库自解压 + 无 R2R + 无符号，与本地 `dotnet publish
+#      -p:PublishProfile=win-x64-min` 出的包完全同源（约 7.5 MB）。
+#      Linux / macOS 用 csproj 全局默认（同样是框架依赖单文件、无符号）。
+#   3. **各平台并行**（matrix + fail-fast: false）：一个平台挂了，其余照常跑完，
 #      但汇总 job 会整体失败 —— 宁可这次不发，也不发一套残缺的包。
-#   3. **校验和只在汇总 job 算一次**：每个矩阵 job 各自算只会得到「自己那一个包」的
+#   4. **校验和只在汇总 job 算一次**：每个矩阵 job 各自算只会得到「自己那一个包」的
 #      校验和，合并会互相覆盖。
-#   4. **Release 正文优先取 docs/changelog/&lt;版本&gt;.md**（单版说明，玩家看的就是这一版）；
+#   5. **Release 正文优先取 docs/changelog/<版本>.md**（单版说明，玩家看的就是这一版）；
 #      该文件不存在时回退为 CHANGELOG.md 全文，保证老流程照样能发。
-#   5. 打包逻辑刻意写在这里而不是脚本里：自研框架版只有一个 csproj，
-#      各端的差异只有「怎么压缩」，没有必要再维护一套多平台脚本。
 #
-# 产物（文件名与官网下载区一一对应）：
-#   VibrantbitLauncher-win-x64.zip          Windows（解压出单个 exe）
+# 产物（文件名与官网下载区一一对应；UpdateService 按名字里的平台片段反查）：
+#   VibrantbitLauncher-win-x64.zip          Windows（exe + README.txt，需 .NET 10 运行时）
 #   VibrantbitLauncher-linux-x64.tar.gz     Linux x64（目录内含程序 + README.txt）
 #   VibrantbitLauncher-linux-arm64.tar.gz   Linux arm64
 #   VibrantbitLauncher-osx-arm64.tar.gz     macOS（目录内含 .app + install.command + README.txt）
@@ -119,7 +121,7 @@ jobs:
           # 报 `VERSION<乱码>: unbound variable`（Windows/Linux 的 bash 5 不会）。
           echo "本次构建版本：${VERSION}（csproj: ${CS_VERSION}）"
 
-      # 单文件 + 框架依赖 + 载荷内嵌，形态全在 csproj 里，这里只指定 RID 与版本。
+      # Windows 走 win-x64-min 发布配置（见头注第 2 条），其余平台用 csproj 全局默认。
       #
       # CurseForge 密钥从仓库 secret 传进来，编成程序集元数据。**不能写进源码**：
       # 仓库是公开的，源码里出现密钥就等于公开密钥，会被 CurseForge 吊销。
@@ -141,15 +143,27 @@ jobs:
             echo "::notice::没有配置 CURSEFORGE_API_KEY，本次构建不含 CurseForge 密钥"
           fi
 
-          dotnet publish "$PROJECT" \
-            -c Release \
-            -r ${{ matrix.rid }} \
-            -p:Version=${{ steps.meta.outputs.version }} \
-            ${EXTRA} \
-            -o "out/${{ matrix.rid }}" \
-            --nologo
+          if [ "${{ matrix.rid }}" = "win-x64" ]; then
+            # 命令行 -p: 是全局属性，优先级高于 pubxml 里的同名属性，
+            # 所以 Version / PublishDir / 密钥都能安全覆盖；
+            # RID 交给 pubxml 定（本地同样用法，产物已验证）。
+            dotnet publish "$PROJECT" \
+              -p:PublishProfile=win-x64-min \
+              -p:Version=${{ steps.meta.outputs.version }} \
+              -p:PublishDir=out/win-x64/ \
+              ${EXTRA} \
+              --nologo
+          else
+            dotnet publish "$PROJECT" \
+              -c Release \
+              -r ${{ matrix.rid }} \
+              -p:Version=${{ steps.meta.outputs.version }} \
+              ${EXTRA} \
+              -o "out/${{ matrix.rid }}" \
+              --nologo
+          fi
 
-      # ---------------- Windows：单文件 exe 压成 zip ----------------
+      # ---------------- Windows：单文件 exe + 使用说明压成 zip ----------------
       - name: 打包 ZIP（Windows）
         if: matrix.pack == 'zip'
         shell: pwsh
@@ -157,7 +171,14 @@ jobs:
           $rid = "${{ matrix.rid }}"
           $exe = "out/$rid/VibrantbitLauncher.exe"
           if (-not (Test-Path $exe)) { throw "找不到 $exe" }
-          Compress-Archive -Path $exe -DestinationPath "VibrantbitLauncher-$rid.zip" -Force
+
+          # 包内说明里的版本号跟着标签走。UTF-8 带 BOM：包面向的是 Win7 玩家，
+          # 老记事本没有 BOM 会把中文显示成乱码。
+          $version = "${{ steps.meta.outputs.version }}"
+          $readme = (Get-Content "docs/README-windows.txt" -Raw) -replace '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+', $version
+          Set-Content -Path "README.txt" -Value $readme -Encoding utf8BOM
+
+          Compress-Archive -Path $exe, "README.txt" -DestinationPath "VibrantbitLauncher-$rid.zip" -Force
           Get-ChildItem "VibrantbitLauncher-$rid.zip" | Format-List Name, Length
 
       # ---------------- Linux：tar.gz，内含程序 + 说明 ----------------

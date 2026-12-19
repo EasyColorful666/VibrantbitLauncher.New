@@ -1025,14 +1025,20 @@ namespace VibrantbitLauncher.Services
         }
 
         /// <summary>
-        /// 把处理器产出的 patched client jar 作为一条 library 写进版本 JSON。
+        /// 处理处理器产出的 patched client jar 与版本 JSON <c>libraries</c> 的关系。
         ///
         /// <para>
-        /// <b>为什么必须做</b>：<c>install_profile.data.PATCHED</c> 只说明了「补丁后的产物放哪」，
-        /// 并没有在 <c>libraries</c> 里声明它。classpath 完全由版本 JSON 的 <c>libraries</c> 决定，
-        /// 所以少了这一条，游戏启动时 FML 就在 classpath 上找不到 Minecraft 类，直接报
-        /// <c>The patched Minecraft jar is missing</c>。官方安装器跑完处理器后会自己补，我们也得补。
-        /// </para>
+        /// <b>两种模型，行为相反</b>：</para>
+        /// <list type="bullet">
+        /// <item>老管线（Forge 1.20.1 等走 BINARYPATCHER 的）：启动 classpath 完全由版本 JSON
+        /// 的 <c>libraries</c> 决定，FML 只认 classpath 上的 Minecraft 类 —— 不注册 patched jar
+        /// 就报 <c>The patched Minecraft jar is missing</c>，所以**必须注册**。</item>
+        /// <item>FML 13（NeoForge 26.x，client 处理器带 <c>PROCESS_MINECRAFT_JAR</c> 任务）：
+        /// FML 启动时自己按 <c>-DlibraryDirectory</c> + <c>--fml.neoForgeVersion</c> 从
+        /// libraries 组装 patched + universal jar（与官方启动器一致）—— patched jar 上
+        /// classpath 反而把 FML 推进 dev 式的「classpath 模型」，必报同一条错误，
+        /// 所以**绝不能注册**（已注册过的旧实例会在这里被摘掉）。</item>
+        /// </list>
         ///
         /// <para>
         /// 不锁坐标前缀：Forge 是 <c>net.minecraftforge:forge:&lt;mc&gt;-&lt;ver&gt;:client</c>，
@@ -1056,6 +1062,27 @@ namespace VibrantbitLauncher.Services
             var (_, relative) = MavenToRelative(coordinate);
             var jarPath = Path.Combine(mcFolder, "libraries",
                 relative.Replace('/', Path.DirectorySeparatorChar));
+
+            // FML 13（NeoForge 26.x / loader 13+）的生产组装模型：FML 启动时按
+            // net.neoforged:minecraft-client-patched:<neoForgeVersion> 自己从
+            // -DlibraryDirectory 指向的 libraries 组装 patched + universal jar
+            //（版本号来自游戏参数 --fml.neoForgeVersion / --fml.mcVersion，都在版本 JSON
+            // 的 arguments.game 里，-DlibraryDirectory 由启动链展开 ${library_directory}）。
+            //
+            // ⚠️ 这一代**绝不能**把 patched jar 注册进启动 classpath：
+            // classpath 上出现 Minecraft 类会让 FML 走「classpath 模型」（dev 启动模型），
+            // 该模型要求 NeoForge 类也在 classpath 上（它们只在 universal jar 里，
+            // universal 按官方设计不进 classpath）→ 必报
+            //   「The patched Minecraft jar is missing. Please try to reinstall NeoForge.」
+            // 实测（26.4.0.0-beta，官方安装器对照 + 手动起游戏验证）：
+            // 不注册 → GameLocator 找到 universal jar，system mods [minecraft, neoforge] 齐了。
+            // 老管线（Forge 1.20.1 等走 BINARYPATCHER 的）没有这个任务，行为不变。
+            var fml13PatchModel = processors is { Count: > 0 } && processors.Any(p =>
+                p is not null
+                && IsClientSideProcessor(p)
+                && (p["args"] as JsonArray)?.Any(a =>
+                    a?.GetValue<string>() == "--task PROCESS_MINECRAFT_JAR"
+                    || a?.GetValue<string>() == "PROCESS_MINECRAFT_JAR") == true);
 
             if (!File.Exists(jarPath))
             {
@@ -1084,9 +1111,9 @@ namespace VibrantbitLauncher.Services
                 return;
             }
 
-            // 补丁 jar 的清单属性必须先修：FML 12（Forge 65 / NeoForge 26.x）在
+            // 补丁 jar 的清单属性必须先修：FML 12/13（Forge 65 / NeoForge 26.x）在
             // GameLocator 里无条件读游戏 jar 的 Minecraft-Dists 主属性，读不到直接 Fatal。
-            // 详见 EnsureDistsManifest 的注释。
+            // 详见 EnsureDistsManifest 的注释。生产组装模型同样要读，所以两种模型都修。
             var manifestPatched = EnsureDistsManifest(jarPath);
 
             var libraries = versionJson["libraries"] as JsonArray;
@@ -1094,6 +1121,31 @@ namespace VibrantbitLauncher.Services
             {
                 libraries = new JsonArray();
                 versionJson["libraries"] = libraries;
+            }
+
+            if (fml13PatchModel)
+            {
+                // 生产组装模型：FML 自己按坐标从 libraries 组装，patched jar 不进启动 classpath。
+                // 旧版本启动器给现存实例注册过的条目顺手摘掉（自愈，不用重装）。
+                for (var i = libraries.Count - 1; i >= 0; i--)
+                {
+                    var name = libraries[i]?["name"]?.GetValue<string>();
+                    if (name is null)
+                        continue;
+
+                    var normalized = name.Contains('@') ? name[..name.IndexOf('@')] : name;
+                    if (string.Equals(normalized, coordinate, StringComparison.OrdinalIgnoreCase))
+                        libraries.RemoveAt(i);
+                }
+
+                if (manifestPatched)
+                    File.WriteAllText(clientJsonPath,
+                        versionJson.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+
+                Serilog.Log.Information(
+                    "FML 13 生产组装模型：{Loader} 的补丁 jar 不进启动 classpath（universal jar 由 FML 自己组装）：{Path}",
+                    loaderName, jarPath);
+                return;
             }
 
             var info = new FileInfo(jarPath);

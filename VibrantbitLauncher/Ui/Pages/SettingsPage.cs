@@ -504,8 +504,8 @@ public sealed class SettingsPage : ShellPage
             return Row("内置壁纸", "四张随程序带的内置背景", combo);
         }, "壁纸 背景 图片 更换"));
 
-        background.Rows.Add(new RowDef("动态壁纸", "内置极光 / 星云 / 流光，也可以选本地 GIF 或动态 WebP",
-            () => DynamicWallpaperRow(), "动态壁纸 动图 gif webp 极光 星云 流光 动画"));
+        background.Rows.Add(new RowDef("动态壁纸", "内置网格扭曲 / 流光，也可以选本地 GIF 或动态 WebP",
+            () => DynamicWallpaperRow(), "动态壁纸 动图 gif webp 网格扭曲 流光 动画"));
 
         background.Rows.Add(new RowDef("背景不透明度", "壁纸压得越透，界面上的字越清楚",
             () => Slider(settings.BackgroundImageOpacity * 100, 10, 100, 5, v => $"{v:0}%",
@@ -1244,7 +1244,7 @@ public sealed class SettingsPage : ShellPage
             Toast("动态壁纸已更换");
         };
 
-        return Row("动态壁纸", "内置极光 / 星云 / 流光，也可以选本地 GIF 或动态 WebP", combo);
+        return Row("动态壁纸", "内置网格扭曲 / 流光，也可以选本地 GIF 或动态 WebP", combo);
     }
 
     private static Element AccentSwatchesRow()

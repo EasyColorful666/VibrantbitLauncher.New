@@ -183,8 +183,8 @@ namespace VibrantbitLauncher.Services
         /// <summary>背景模式：None（无）/ Color（纯色）/ Image（图片或内置壁纸）/ Dynamic（动态壁纸）。</summary>
         public string BackgroundMode { get; set; } = "None";
 
-        /// <summary>动态壁纸：内置 id（aurora / nebula / flow）或动图文件（GIF / 动态 WebP）的绝对路径。</summary>
-        public string DynamicWallpaperId { get; set; } = "aurora";
+        /// <summary>动态壁纸：内置 id（grid 网格扭曲 / flow 流光）或动图文件（GIF / 动态 WebP）的绝对路径。旧存档里的 aurora / nebula 会并回流光。</summary>
+        public string DynamicWallpaperId { get; set; } = "grid";
 
         /// <summary>
         /// 主题色是否自动跟随壁纸：从当前壁纸（内置 / 自定义图片 / 动态壁纸）里识别主色。

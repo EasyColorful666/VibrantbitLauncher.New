@@ -74,6 +74,22 @@ public static class WallpaperTheme
     /// <summary>打开一个壁纸来源：磁盘文件优先，其次程序内嵌资源。</summary>
     public static Stream? OpenSource(string path)
     {
+        // "/Assets/..." 这种根相对路径在 Windows 上会被当成当前盘符根目录下的绝对路径，
+        // 磁盘与内嵌两边都接不住；按「程序目录相对」再试一次（与图片壁纸的解析一致）。
+        if (!string.IsNullOrEmpty(path) && (path[0] == '/' || path[0] == '\\') && !File.Exists(path))
+        {
+            try
+            {
+                var rebased = Path.Combine(AppContext.BaseDirectory, path.TrimStart('/', '\\'));
+                if (File.Exists(rebased))
+                    return File.OpenRead(rebased);
+            }
+            catch (Exception)
+            {
+                // 拼不出来就继续走内嵌资源
+            }
+        }
+
         try
         {
             if (File.Exists(path))

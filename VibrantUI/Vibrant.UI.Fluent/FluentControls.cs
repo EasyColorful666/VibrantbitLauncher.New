@@ -85,6 +85,11 @@ public class NavItem : Element
     private bool _hovered;
     private bool _pressed;
 
+    // hover / 按下的插值进度：玻璃胶囊淡入淡出，不是硬切。
+    // 悬停收敛慢一点（更"顺滑"），按下快一点（反馈要先到）。
+    private double _hoverAnim;
+    private double _pressAnim;
+
     public NavItem(string text, bool isActive = false)
     {
         Text = text;
@@ -201,6 +206,19 @@ public class NavItem : Element
         InvalidateRender();
     }
 
+    public override bool Tick(double dt)
+    {
+        var alive = false;
+
+        if (Anim.Approach(ref _hoverAnim, _hovered && !IsActive ? 1 : 0, dt, 16))
+            alive = true;
+
+        if (Anim.Approach(ref _pressAnim, _pressed ? 1 : 0, dt, 26))
+            alive = true;
+
+        return alive;
+    }
+
     protected override void RenderCore(RenderContext ctx)
     {
         var theme = Theme.Current;
@@ -223,22 +241,32 @@ public class NavItem : Element
             // 左侧 2px 指示条：18 高，圆角胶囊，贴左边缘居中
             ctx.FillRoundRect(new Rect(0, Math.Round((Bounds.Height - 18) / 2), 2, 18), 1, theme.Accent);
         }
-        else if (_pressed)
-        {
-            Glass.Paint(ctx, rect, theme.RadiusS, GlassSpec.Control(0.30, theme.RadiusS), theme.SurfacePressed);
-        }
-        else if (_hovered)
+
+        // 悬停胶囊淡入；按下的胶囊盖在悬停上面（画在后 = 层在上）
+        if (_hoverAnim > 0.003)
         {
             Glass.Paint(
                 ctx,
                 rect,
                 theme.RadiusS,
                 GlassSpec.Control(0.24, theme.RadiusS) with { Sheen = 0.20, Rim = 0.40 },
-                theme.SurfaceHover);
+                theme.SurfaceHover.Fade(_hoverAnim));
         }
 
-        var iconColor = IsActive ? theme.TextPrimary : theme.TextSecondary;
-        var textColor = IsActive ? theme.TextPrimary : theme.TextSecondary;
+        if (_pressAnim > 0.003)
+        {
+            Glass.Paint(
+                ctx,
+                rect,
+                theme.RadiusS,
+                GlassSpec.Control(0.30, theme.RadiusS),
+                theme.SurfacePressed.Fade(_pressAnim));
+        }
+
+        // 悬停时文字/图标向主色靠拢一点：非选中项从次级灰"醒"过来，但不跳到纯黑
+        var restColor = theme.TextSecondary.Blend(theme.TextPrimary, _hoverAnim * 0.6);
+        var iconColor = IsActive ? theme.TextPrimary : restColor;
+        var textColor = IsActive ? theme.TextPrimary : restColor;
         var layout = Layout();
 
         // 收放过渡：0 = 展开，1 = 紧凑。紧凑态是终态，直接取 1。

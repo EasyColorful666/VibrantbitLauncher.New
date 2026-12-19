@@ -28,13 +28,23 @@ public class AuroraBackdrop : Element
     /// <summary>整体强度系数（0 = 不画）。</summary>
     public double Intensity { get; set; } = 1;
 
+    // 环境光本身不随时间变化：三团大范围径向渐变每次重画要逐像素算 shader，
+    // 在动态壁纸每帧重绘整窗时是最大的一笔开销。按「尺寸 + 主题色 + 强度 + 明暗」
+    // 缓存成一张半透明图，之后每帧只做一次贴图（线程安全：只在 UI 线程用）。
+    private SkiaSharp.SKImage? _cache;
+    private int _cacheW;
+    private int _cacheH;
+    private uint _cacheTint;
+    private long _cacheIntensityBits;
+    private bool _cacheDark;
+
     protected override void RenderCore(RenderContext ctx)
     {
         if (!Glass.Enabled || Intensity <= 0.001)
             return;
 
-        var w = Bounds.Width;
-        var h = Bounds.Height;
+        var w = (int)Math.Round(Bounds.Width);
+        var h = (int)Math.Round(Bounds.Height);
 
         if (w < 8 || h < 8)
             return;
@@ -44,13 +54,39 @@ public class AuroraBackdrop : Element
 
         // 深色主题要更亮一点才看得见，浅色主题再压一档才不脏
         var scale = (theme.IsDark ? 1.6 : 1.0) * Intensity;
+        var tintKey = ((uint)tint.R << 24) | ((uint)tint.G << 16) | ((uint)tint.B << 8) | tint.A;
+        var intensityBits = BitConverter.DoubleToInt64Bits(scale);
 
-        Glow(ctx, new Point(w * 0.16, h * 0.02), w * 0.62, tint, 0.10 * scale);
-        Glow(ctx, new Point(w * 0.94, h * 0.08), w * 0.44, tint, 0.055 * scale);
-        Glow(ctx, new Point(w * 0.52, h * 1.06), w * 0.52, tint, 0.045 * scale);
+        if (_cache is null || _cacheW != w || _cacheH != h || _cacheTint != tintKey
+            || _cacheIntensityBits != intensityBits || _cacheDark != theme.IsDark)
+            BuildCache(w, h, tint, scale, theme.IsDark);
+
+        if (_cache is not null)
+            ctx.DrawImage(_cache, new Rect(0, 0, Bounds.Width, Bounds.Height));
     }
 
-    private void Glow(RenderContext ctx, Point center, double radius, Color color, double alpha)
+    private void BuildCache(int w, int h, Color tint, double scale, bool dark)
+    {
+        using var surface = SkiaSharp.SKSurface.Create(
+            new SkiaSharp.SKImageInfo(w, h, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Premul));
+        var canvas = surface.Canvas;
+        canvas.Clear(SkiaSharp.SKColors.Transparent);
+
+        Glow(canvas, w, h, new Point(w * 0.16, h * 0.02), w * 0.62, tint, 0.10 * scale);
+        Glow(canvas, w, h, new Point(w * 0.94, h * 0.08), w * 0.44, tint, 0.055 * scale);
+        Glow(canvas, w, h, new Point(w * 0.52, h * 1.06), w * 0.52, tint, 0.045 * scale);
+
+        var image = surface.Snapshot();
+        _cache?.Dispose();
+        _cache = image;
+        _cacheW = w;
+        _cacheH = h;
+        _cacheTint = ((uint)tint.R << 24) | ((uint)tint.G << 16) | ((uint)tint.B << 8) | tint.A;
+        _cacheIntensityBits = BitConverter.DoubleToInt64Bits(scale);
+        _cacheDark = dark;
+    }
+
+    private static void Glow(SkiaSharp.SKCanvas canvas, int w, int h, Point center, double radius, Color color, double alpha)
     {
         if (radius <= 1 || alpha <= 0)
             return;
@@ -72,8 +108,6 @@ public class AuroraBackdrop : Element
             SkiaSharp.SKShaderTileMode.Clamp);
 
         using var paint = new SkiaSharp.SKPaint { IsAntialias = true, Shader = shader };
-        ctx.Canvas.DrawRect(
-            SkiaSharp.SKRect.Create(0, 0, (float)Bounds.Width, (float)Bounds.Height),
-            paint);
+        canvas.DrawRect(SkiaSharp.SKRect.Create(0, 0, w, h), paint);
     }
 }

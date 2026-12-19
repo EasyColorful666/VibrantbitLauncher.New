@@ -432,7 +432,7 @@ public sealed class Application
         }
 
         _posted.Enqueue(action);
-        _window.Invalidate();
+        _window.Wake();
     }
 
     // ===== 焦点 =====

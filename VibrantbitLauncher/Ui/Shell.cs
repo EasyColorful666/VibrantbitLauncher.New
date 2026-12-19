@@ -30,11 +30,20 @@ public sealed class Shell
     private TitleBar _titleBar = null!;
     private MotionHost _motion = new();
 
+    /// <summary>
+    /// Shell 级动效驱动器，页面可以借它播自己的微动效（如版本号换装的淡入上浮）。
+    /// 叫 MotionFx 是为了不遮住框架的 <c>Vibrant.UI.Motion</c> 静态类。
+    /// </summary>
+    public MotionHost MotionFx => _motion;
+
     /// <summary>离屏截图模式：跳过进场动效，直接落定。</summary>
     private bool _motionless;
 
     /// <summary>内置壁纸里当默认的那张：设置里没指定图片时用它。</summary>
     private const string DefaultWallpaperPath = "/Assets/bg1.jpg";
+
+    /// <summary>网格扭曲壁纸默认扭的这张：没配图片壁纸时，网格扭曲用月夜田野，与图片壁纸的默认分开。</summary>
+    private const string DefaultGridImagePath = "/Assets/bg-moon.jpg";
 
     // ===== 现代工作台导航舱（固定收起 + 悬浮玻璃 + 可拖拽停靠四边） =====
 
@@ -103,12 +112,12 @@ public sealed class Shell
         _wallpaper = Xaml.Find<Image>(_root, "Wallpaper")!;
         _wallpaperScrim = Xaml.Find<Border>(_root, "WallpaperScrim")!;
 
-        // 动态壁纸层：夹在静态壁纸与可读性遮罩之间（静态图不显示时它就是整块底）
+        // 动态壁纸层：垫在可读性遮罩下面（静态壁纸位置的下方），遮罩的雾化与暗角才会真的盖在它上面
         _dynamicWallpaper = new DynamicWallpaper { IsVisible = false };
         if (_root is Panel layers)
         {
             var scrimIndex = IndexOfChild(layers, _wallpaperScrim);
-            layers.Insert(scrimIndex + 1, _dynamicWallpaper);
+            layers.Insert(scrimIndex, _dynamicWallpaper);
         }
 
         // 壁纸铺满整窗：不摘掉命中权的话，从根节点做命中测试会被它整张吞掉，
@@ -185,6 +194,36 @@ public sealed class Shell
         // 托盘要等窗口真正建出来才能挂（Shell_NotifyIcon 要窗口句柄），
         // 所以挂在 Shown 上，而不是在 Run 之前直接调。
         App.Shown += SetupTray;
+
+        // 临时自检：VBL_SUBSEQ="settings:2" —— 启动 2.5s 后打开设置页，再 1.5s 后切到第 3 个分类，
+        // 供外部连拍验证子导航转场。用完即删。
+        if (Environment.GetEnvironmentVariable("VBL_SUBSEQ") is { Length: > 0 } subseq)
+        {
+            var parts = subseq.Split(':');
+            var pageKey = parts[0];
+            var sel = parts.Length > 1 && int.TryParse(parts[1], out var s) ? s : 1;
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                await System.Threading.Tasks.Task.Delay(2500);
+                Ui.Post(() => ShowPage(pageKey));
+                await System.Threading.Tasks.Task.Delay(1500);
+                Ui.Post(() =>
+                {
+                    // 直接走页面自己的分类切换入口（反射调私有方法，避免依赖 XAML 控件名）
+                    var method = _current!.GetType().GetMethod(
+                        "OnCategoryChanged",
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                        ?? _current.GetType().GetMethod(
+                        "Select",
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    method?.Invoke(_current, new object[] { sel });
+                    System.IO.File.WriteAllText(
+                        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vbl-subseq.txt"),
+                        $"switched {pageKey} -> {sel} at {DateTime.Now:HH:mm:ss.fff}");
+                });
+            });
+        }
+
         App.Run(Root);
     }
 
@@ -379,7 +418,6 @@ public sealed class Shell
             Root.Measure(new Size(width, height));
             Root.Arrange(new Rect(0, 0, width, height));
 
-
             using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
             if (surface is null)
             {
@@ -573,17 +611,19 @@ public sealed class Shell
         var stack = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 8,
+            Spacing = 9,
             VerticalAlignment = VAlign.Center
         };
 
         // 标题栏图标必须是软件自己的图标（Assets/icon.ico 转出的 PNG），不再画一个近似的方块。
+        // 和 14 号粗体标题并排时 16 太小、像一颗角标，放到 22 才和字高平衡。
         stack.Add(new Image
         {
             SourcePath = "Assets/app-icon.png",
-            Width = 16,
-            Height = 16,
-            Stretch = ImageStretch.Uniform
+            Width = 22,
+            Height = 22,
+            Stretch = ImageStretch.Uniform,
+            VerticalAlignment = VAlign.Center
         });
 
         stack.Add(new TextBlock("VibrantbitLauncher", 14, bold: true)
@@ -735,6 +775,9 @@ public sealed class Shell
         var radius = theme.RadiusL; // 20
 
         _navPane.CornerRadius = radius;
+        _navPane.Padding = _navDock is "Top" or "Bottom"
+            ? new Thickness(10, 11, 10, 11)
+            : new Thickness(10);
         // 染色层带一点灰蓝：纯白染色铺在白纸上是什么都看不出来的，出不来玻璃感
         _navPane.Background = (theme.IsDark
             ? theme.SurfaceAlt.Blend(theme.TextPrimary, 0.06)
@@ -788,16 +831,13 @@ public sealed class Shell
         const double thick = NavThickness;
 
         // 先清掉拖动过程中的临时偏移，再按停靠边重新摆。
-        // 注意 Grid 的槽位是「按 DesiredSize / 显式宽高切出来再在 Element.Arrange 里扣 Margin」的，
-        // 所以显式宽高必须把外边距一起算进去，否则 Margin 会把玻璃板本身裁短（顶栏曾被裁成 8px 一条线）。
+        // 显式宽高就是导航舱本身（64 厚 / 44 高），外边距由布局系统另算：
+        // 以前这里把 gap 加进 Width，测量和排布的尺寸对不上，舱内图标会整体偏右。
         _navPane.RenderOffset = new Point(0, 0);
-        _navPane.Width = side is "Left" or "Right" ? thick + gap : double.NaN;
-        _navPane.Height = side switch
-        {
-            "Top" => top + gap + thick,
-            "Bottom" => thick + gap,
-            _ => double.NaN
-        };
+        _navPane.Width = side is "Left" or "Right" ? thick : double.NaN;
+        _navPane.Height = side is "Top" or "Bottom" ? thick : double.NaN;
+
+        StyleNavPane();
 
         switch (side)
         {
@@ -809,14 +849,16 @@ public sealed class Shell
                 break;
 
             case "Top":
-                _navPane.HorizontalAlignment = HAlign.Center;
+                // 停到顶部 = 标题栏下面单独一行玻璃舱：横向拉满整行宽度，页面从舱的下沿开始
+                _navPane.HorizontalAlignment = HAlign.Stretch;
                 _navPane.VerticalAlignment = VAlign.Top;
                 _navPane.Margin = new Thickness(0, top + gap, 0, 0);
                 _pageInner.Margin = new Thickness(0, top + gap + thick, 0, 0);
                 break;
 
             case "Bottom":
-                _navPane.HorizontalAlignment = HAlign.Center;
+                // 停到底部 = 和顶部一样独立一条玻璃舱：横向拉满整行宽度，页面在舱的上沿结束
+                _navPane.HorizontalAlignment = HAlign.Stretch;
                 _navPane.VerticalAlignment = VAlign.Bottom;
                 _navPane.Margin = new Thickness(0, 0, 0, gap);
                 _pageInner.Margin = new Thickness(0, top, 0, thick + gap);
@@ -858,8 +900,13 @@ public sealed class Shell
 
         if (horizontal)
         {
-            _navHost.HorizontalAlignment = HAlign.Left;
-            _navBottom.HorizontalAlignment = HAlign.Left;
+            // 横向停靠时整排导航水平居中（顶部 / 底部都是一条玻璃舱；顶部舱拉满整行，
+            // 内容列是 Auto 宽的，必须把 Grid 自己也居中，否则整排图标贴在舱的左端）
+            _navGrid.HorizontalAlignment = HAlign.Center;
+            _navHost.HorizontalAlignment = HAlign.Center;
+            _navBottom.HorizontalAlignment = HAlign.Center;
+            _navHost.VerticalAlignment = VAlign.Center;
+            _navBottom.VerticalAlignment = VAlign.Center;
             _navGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
             _navGrid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
             Grid.SetColumn(_navHost, 0);
@@ -869,6 +916,11 @@ public sealed class Shell
         }
         else
         {
+            _navGrid.HorizontalAlignment = HAlign.Stretch;
+            _navHost.HorizontalAlignment = HAlign.Stretch;
+            _navBottom.HorizontalAlignment = HAlign.Stretch;
+            _navHost.VerticalAlignment = VAlign.Stretch;
+            _navBottom.VerticalAlignment = VAlign.Stretch;
             _navGrid.RowDefinitions.Add(new RowDefinition(GridLength.Star()));
             _navGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             Grid.SetRow(_navHost, 0);
@@ -1026,7 +1078,7 @@ public sealed class Shell
     /// </summary>
     private void PlayEnterMotion()
     {
-        if (_motionless)
+        if (_motionless || _suppressEnterMotion)
             return;
 
         _motion.PlayPageEnter(_pageInner, SettingsService.Current.PageTransition is "Fade" or "None"
@@ -1037,6 +1089,9 @@ public sealed class Shell
             list.PlayFlyIn();
     }
 
+    /// <summary>主题 / 语言切换重建当前页时不要重播整页入场：内容本来就该原地换色，不该整页先消失再淡入。</summary>
+    private bool _suppressEnterMotion;
+
     public void ReloadCurrent()
     {
         if (string.IsNullOrEmpty(_currentKey))
@@ -1045,7 +1100,20 @@ public sealed class Shell
         Root.Background = Theme.Current.Canvas;
         BuildBrand();
         ApplyBackgroundVisual();
-        ShowPage(_currentKey);
+
+        // 重建前先把整页恢复到终态：上一轮转场可能刚好停在半透明中间态。
+        _pageInner.Opacity = 1;
+        _pageInner.RenderOffset = new Point(0, 0);
+
+        _suppressEnterMotion = true;
+        try
+        {
+            ShowPage(_currentKey);
+        }
+        finally
+        {
+            _suppressEnterMotion = false;
+        }
     }
 
     /// <summary>回上一页；返回栈为空时回「启动」页。</summary>
@@ -1384,6 +1452,10 @@ public sealed class Shell
 
             _dynamicWallpaper.IsVisible = true;
             _dynamicWallpaper.Opacity = Math.Clamp(message.Opacity, 0.05, 1);
+            // 网格扭曲壁纸要扭的那张图：图片壁纸的路径（没配就用网格扭曲专属的默认图）
+            var gridImage = string.IsNullOrWhiteSpace(message.ImagePath) ? DefaultGridImagePath : message.ImagePath;
+            DynamicArt.GridImagePath = gridImage;
+            _dynamicWallpaper.GridImagePath = gridImage;
             // 性能模式 / 关动效 / 离屏截图：只画一帧，不启动帧定时器
             var play = !_motionless && Motion.AnimationEnabled && !SettingsService.Current.PerformanceMode;
             _dynamicWallpaper.SetSource(message.DynamicId, play);

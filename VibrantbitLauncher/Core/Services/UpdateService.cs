@@ -94,7 +94,7 @@ public sealed record UpdateCheckResult(UpdateCheckStatus Status, string Message,
 public static class UpdateService
 {
     private const string Owner = "EasyColorful666";
-    private const string Repo = "VibrantbitLauncher.Avalonia";
+    private const string Repo = "VibrantbitLauncher.New";
 
     /// <summary>GitHub 要求带 UA，否则直接 403。</summary>
     private static readonly HttpClient Http = new()
@@ -268,7 +268,9 @@ public static class UpdateService
     /// 当前系统对应的安装包。
     ///
     /// <para>
-    /// 发布脚本按 <c>VibrantbitLauncher.Avalonia-&lt;os&gt;-&lt;arch&gt;.&lt;ext&gt;</c> 命名，
+    /// CI 按 <c>VibrantbitLauncher-&lt;rid&gt;.zip / .tar.gz</c> 命名
+    /// （VibrantbitLauncher-win-x64.zip、VibrantbitLauncher-linux-arm64.tar.gz、
+    /// VibrantbitLauncher-osx-arm64.tar.gz……），文件名里都带 <c>-&lt;os&gt;-&lt;arch&gt;</c> 片段，
     /// 这里按同样的规则反查：先要「系统 + 架构」完全一致的，没有就退到只看系统，
     /// 都没有返回 <c>null</c>（界面会说明「这次发布没有你这个平台的包」）。
     /// 绝不能随手挑一个 —— 下错架构的包装上去就是「更新完打不开」。
@@ -291,7 +293,7 @@ public static class UpdateService
             _ => string.Empty
         };
 
-        // 前缀形如 VibrantbitLauncher.Avalonia-win-x64.
+        // 文件名里的平台片段形如 -win-x64.（VibrantbitLauncher-win-x64.zip）
         var exact = $"-{os}-{arch}.";
         var byOs = $"-{os}-";
 

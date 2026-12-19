@@ -45,6 +45,7 @@ internal sealed class ContentFade : Element
         _elapsed = 0;
         target.Opacity = 0;
         target.RenderOffset = new Point(0, Motion.MovementEnabled ? Offset : 0);
+        target.InvalidateRender();
         RequestFrame();
     }
 

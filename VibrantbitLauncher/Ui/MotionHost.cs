@@ -7,10 +7,12 @@ namespace VibrantbitLauncher;
 ///
 /// <para>迁移自原版动效层（Styles/Animations.axaml）里「XAML 驱动」的两类：</para>
 /// <list type="bullet">
-/// <item>页面切换转场 —— 进场 250ms：淡入 + 12px 上移（Slide）/ 仅淡入（Fade）/ 不动（None）。</item>
+/// <item>页面切换转场 —— 进场 380ms：淡入 + 28px 上移（Slide）/ 仅淡入（Fade）/ 不动（None）；
+///       整层进场的同时页面根 Grid 的顶层板块按 50ms 错峰落定（页头先到，主体随后）。</item>
 /// <item>壁纸缓慢呼吸 —— 24 秒一个来回（SineEaseInOut，Alternate），只在用户开了「背景动画」时跑。</item>
 /// </list>
-/// <para>控件级反馈（hover / press 颜色、按下回缩、列表逐项落定）在控件自己的 Tick / RenderCore 里。</para>
+/// <para>控件级反馈（hover / press 颜色、按下回缩、列表逐项落定）在控件自己的 Tick / RenderCore 里；
+/// 文本换装（版本号切换的 150ms 淡入上浮）由 <see cref="PlaySwap"/> 驱动。</para>
 /// </summary>
 public sealed class MotionHost : Element
 {
@@ -22,8 +24,27 @@ public sealed class MotionHost : Element
     private Element? _wallpaper;
     private double _wallPhase;
 
-    private const double PageDuration = 0.25;
-    private const double PageOffset = 12;
+    private const double PageDuration = 0.38;
+    private const double PageOffset = 28;
+
+    // ===== 板块错峰落定 =====
+    //
+    // 整层一起淡入上滑是"AI 味"最重的入场：所有内容同生同灭，看不出层次。
+    // 这里在整层进场的同时，把页面根 Grid 的直接子级（页头 / 主体 / 通知条）
+    // 按 50ms 阶梯错峰落定 —— 页头先到，主体随后，视线自然跟着走。
+    private const double SectionDuration = 0.25;
+    private const double SectionStagger = 0.05;
+    private const double SectionOffset = 12;
+    private const int MaxSections = 5;
+
+    private List<(Element Target, double Delay)>? _sections;
+    private double _sectionElapsed = -1;
+    private bool _sectionStarted;
+
+    private const double SwapDuration = 0.15;
+    private const double SwapOffset = 6;
+    private Element? _swapTarget;
+    private double _swapElapsed = -1;
 
     /// <summary>页面进场动效。每次 ShowPage 后调用一次。</summary>
     public void PlayPageEnter(Element target, string mode)
@@ -38,7 +59,60 @@ public sealed class MotionHost : Element
             // 基础值就是终态之外的样子，动画结束后统一归位，不残留中间状态
             target.Opacity = 0;
             target.RenderOffset = new Point(0, _pageMode == "Slide" ? PageOffset : 0);
+            StartSections(target);
             RequestFrame();
+        }
+    }
+
+    /// <summary>文本换装微动效：版本号这类"内容变了"的元素，淡入 + 6px 上浮，150ms。</summary>
+    public void PlaySwap(Element target)
+    {
+        if (Instant || !Motion.AnimationEnabled)
+            return;
+
+        _swapTarget = target;
+        _swapElapsed = 0;
+        target.Opacity = 0;
+        target.RenderOffset = new Point(0, SwapOffset);
+        RequestFrame();
+    }
+
+    private void StartSections(Element page)
+    {
+        _sections = null;
+        _sectionElapsed = -1;
+        _sectionStarted = false;
+
+        if (_pageMode is not ("Slide" or "Fade"))
+            return;
+
+        // 页面根容器：Shell 塞进来的是 _pageInner（Border），真正的内容在 Child 里
+        var root = page is Border { Child: not null } pane ? pane.Child : page;
+        if (root is not Grid grid)
+            return;
+
+        var sections = new List<(Element, double)>();
+        var index = 0;
+        foreach (var child in grid.Children)
+        {
+            if (sections.Count >= MaxSections)
+                break;
+
+            if (!child.IsVisible)
+                continue;
+
+            // 初始状态与整层一致：先藏起来，进场时错峰浮现。
+            // 只动顶层板块，板块内部的内容跟随自己的板块，不再各自折腾。
+            child.Opacity = 0;
+            child.RenderOffset = new Point(0, _pageMode == "Slide" ? SectionOffset : 0);
+            sections.Add((child, index * SectionStagger));
+            index++;
+        }
+
+        if (sections.Count > 0)
+        {
+            _sections = sections;
+            _sectionElapsed = 0;
         }
     }
 
@@ -50,7 +124,7 @@ public sealed class MotionHost : Element
     // 宽度是逐帧插值的连续量，所以**必须用对称 S（smoothstep）**：框架里页面进/出那两条
     // 曲线一端斜率接近 0、另一端极大，拿来做 120px 的宽度变化会在头一两帧里跳完，
     // 看着像"瞬间切换"而不是收起。
-    private const double NavDuration = 0.26;
+    private const double NavDuration = 0.34;
 
     private Border? _navPane;
     private IReadOnlyList<NavItem> _navItems = Array.Empty<NavItem>();
@@ -157,6 +231,7 @@ public sealed class MotionHost : Element
             // 换页那一帧要先建页、排版（下载中心能到上百毫秒），这一帧的 dt 是真实间隔 ——
             // 直接算进去会把 250ms 一口气吃掉大半，表现就是"这个页面没有动画"。
             // 所以第一帧只负责让新页面按起始状态画一次，从第二帧才开始计时。
+            // 注意：这里返回 true 让帧循环继续，否则页面会停在 Opacity=0。
             if (!_pageStarted)
             {
                 _pageStarted = true;
@@ -185,8 +260,84 @@ public sealed class MotionHost : Element
             }
         }
 
+        // ===== 板块错峰落定（与页面进场共用同一帧基准：_pageStarted 之后才计时）=====
+        if (_sections is { Count: > 0 } && _sectionElapsed >= 0)
+        {
+            // 排版首帧不计入（与页面进场同一个坑：建页那帧的 dt 是真实间隔）
+            if (!_sectionStarted)
+            {
+                _sectionStarted = true;
+                alive = true;
+            }
+            else
+            {
+                _sectionElapsed += Math.Min(dt, 0.05) * Motion.SpeedFactor;
+                var allDone = true;
+
+                foreach (var (target, delay) in _sections)
+                {
+                    // 换页后旧板块已不在树上：不再碰它们，新页面的 StartSections 会重建清单
+                    if (target.Parent is null)
+                        continue;
+
+                    var t = Math.Clamp((_sectionElapsed - delay) / SectionDuration, 0, 1);
+                    if (t < 1)
+                        allDone = false;
+
+                    var eased = 1 - Math.Pow(1 - t, 3);
+                    target.Opacity = eased;
+                    target.RenderOffset = new Point(0, _pageMode == "Slide" ? (1 - eased) * SectionOffset : 0);
+                }
+
+                if (allDone)
+                {
+                    foreach (var (target, _) in _sections)
+                    {
+                        if (target.Parent is null)
+                            continue;
+
+                        target.Opacity = 1;
+                        target.RenderOffset = new Point(0, 0);
+                    }
+
+                    _sections = null;
+                    _sectionElapsed = -1;
+                    _sectionStarted = false;
+                }
+                else
+                {
+                    alive = true;
+                }
+            }
+        }
+
+        // ===== 文本换装（版本号切换）=====
+        if (_swapElapsed >= 0 && _swapTarget is not null)
+        {
+            _swapElapsed += Math.Min(dt, 0.05) * Motion.SpeedFactor;
+            var p = Math.Clamp(_swapElapsed / SwapDuration, 0, 1);
+            var eased = 1 - Math.Pow(1 - p, 3);
+
+            _swapTarget.Opacity = eased;
+            _swapTarget.RenderOffset = new Point(0, (1 - eased) * SwapOffset);
+
+            if (p >= 1)
+            {
+                _swapTarget.Opacity = 1;
+                _swapTarget.RenderOffset = new Point(0, 0);
+                _swapElapsed = -1;
+                _swapTarget = null;
+            }
+            else
+            {
+                alive = true;
+            }
+        }
+
         // ===== 壁纸呼吸（唯一持续动效：24s 一个来回，SineEaseInOut + Alternate） =====
-        if (_wallpaper is not null && SettingsService.Current.BackgroundAnimated && Motion.MovementEnabled)
+        // 只对静态图片壁纸做：动态壁纸 / 纯色 / 无背景时这张图是隐藏的，继续每帧
+        // 返回 alive 会把整个窗口锁在最高帧率重绘上，白白吃满 CPU。
+        if (_wallpaper is not null && _wallpaper.IsVisible && SettingsService.Current.BackgroundAnimated && Motion.MovementEnabled)
         {
             _wallPhase = (_wallPhase + dt) % 48;
             // 0~24s 从 1.04 长到 1.14，24~48s 缩回去（余弦一来一回 = SineEaseInOut 的 Alternate）

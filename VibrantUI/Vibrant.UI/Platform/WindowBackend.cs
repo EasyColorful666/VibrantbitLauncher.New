@@ -180,6 +180,12 @@ public abstract class WindowBackend
 
     public abstract void Invalidate();
 
+    /// <summary>
+    /// 只叫醒消息循环，不要求立刻重画。后台线程 Post 动作用它 —— 用 Invalidate 叫醒的话，
+    /// 窗口会在动作执行前先把旧画面重画一遍，白白多出一整帧开销。
+    /// </summary>
+    public virtual void Wake() => Invalidate();
+
     public abstract void SetTitle(string title);
 
     public abstract void SetCursor(CursorKind cursor);

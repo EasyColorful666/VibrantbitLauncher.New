@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -11,41 +11,35 @@
     <AssemblyName>VibrantbitLauncher</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
-    <Version>1.0.17.5</Version>
+    <Version>1.0.17.11</Version>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <Copyright>Copyright (C) 2026 EasyColorful666</Copyright>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
-    <!-- 界面是自绘的：没有任何 XAML 编译器，.xaml 全部作为嵌入资源在运行期解析。 -->
+    <!-- 鐣岄潰鏄嚜缁樼殑锛氭病鏈変换浣?XAML 缂栬瘧鍣紝.xaml 鍏ㄩ儴浣滀负宓屽叆璧勬簮鍦ㄨ繍琛屾湡瑙ｆ瀽銆?-->
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
 
     <!--
-      ===== 单文件发布 =====
-      依赖框架（SelfContained=false）：玩家机器上装 .NET 10 桌面运行时即可，包体小一半。
-      压缩内嵌：单文件里的托管程序集默认不压，开了大约能省 30~40%。
-      IncludeNativeLibrariesForSelfExtract：SkiaSharp 的原生库必须一起塞进去，
-      否则单文件跑起来会找不到 libSkiaSharp.dll。
-    -->
+      ===== 鍗曟枃浠跺彂甯?=====
+      渚濊禆妗嗘灦锛圫elfContained=false锛夛細鐜╁鏈哄櫒涓婅 .NET 10 妗岄潰杩愯鏃跺嵆鍙紝鍖呬綋灏忎竴鍗娿€?      鍘嬬缉鍐呭祵锛氬崟鏂囦欢閲岀殑鎵樼绋嬪簭闆嗛粯璁や笉鍘嬶紝寮€浜嗗ぇ绾﹁兘鐪?30~40%銆?      IncludeNativeLibrariesForSelfExtract锛歋kiaSharp 鐨勫師鐢熷簱蹇呴』涓€璧峰杩涘幓锛?      鍚﹀垯鍗曟枃浠惰窇璧锋潵浼氭壘涓嶅埌 libSkiaSharp.dll銆?    -->
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>false</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <IncludeAllContentForSelfExtract>false</IncludeAllContentForSelfExtract>
 
-    <!-- 只要中英两种语言资源，其余卫星程序集全部丢掉。 -->
+    <!-- 鍙涓嫳涓ょ璇█璧勬簮锛屽叾浣欏崼鏄熺▼搴忛泦鍏ㄩ儴涓㈡帀銆?-->
     <SatelliteResourceLanguages>en;zh-Hans</SatelliteResourceLanguages>
 
     <!--
-      ===== CurseForge 密钥（构建时注入）=====
-      密钥**不进源码**：仓库是公开的，源码里出现密钥就等于公开密钥，会被 CurseForge 吊销。
-      发布流程从 GitHub Actions 的 secret 传进来：
+      ===== CurseForge 瀵嗛挜锛堟瀯寤烘椂娉ㄥ叆锛?====
+      瀵嗛挜**涓嶈繘婧愮爜**锛氫粨搴撴槸鍏紑鐨勶紝婧愮爜閲屽嚭鐜板瘑閽ュ氨绛変簬鍏紑瀵嗛挜锛屼細琚?CurseForge 鍚婇攢銆?      鍙戝竷娴佺▼浠?GitHub Actions 鐨?secret 浼犺繘鏉ワ細
           dotnet publish ... -p:CurseForgeApiKey=${{ secrets.CURSEFORGE_API_KEY }}
-      本地构建同理，命令行加 -p:CurseForgeApiKey=xxx 即可；不传就是空，CurseForge 相关功能
-      会明确提示「这个版本没有内置密钥」，Modrinth 不受影响。
-    -->
+      鏈湴鏋勫缓鍚岀悊锛屽懡浠よ鍔?-p:CurseForgeApiKey=xxx 鍗冲彲锛涗笉浼犲氨鏄┖锛孋urseForge 鐩稿叧鍔熻兘
+      浼氭槑纭彁绀恒€岃繖涓増鏈病鏈夊唴缃瘑閽ャ€嶏紝Modrinth 涓嶅彈褰卞搷銆?    -->
     <CurseForgeApiKey Condition="'$(CurseForgeApiKey)' == ''"></CurseForgeApiKey>
 
-    <!-- 发布包里不带调试符号 / XML 文档。 -->
+    <!-- 鍙戝竷鍖呴噷涓嶅甫璋冭瘯绗﹀彿 / XML 鏂囨。銆?-->
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -53,22 +47,19 @@
     <PublishTrimmed>False</PublishTrimmed>
 
     <!--
-      ===== 常驻小工具的 GC 档位 =====
-      这台启动器大部分时间是"停在某页上不动"，堆里长期只有几百 KB 的活对象。
-      默认档为了让吞吐好看会留着多代堆和后台 GC 线程，白白占着几十 MB 的预留。
-      工作站 GC + 不并发 + 不保留 VM：堆一缩就把页还给系统。
-    -->
+      ===== 甯搁┗灏忓伐鍏风殑 GC 妗ｄ綅 =====
+      杩欏彴鍚姩鍣ㄥぇ閮ㄥ垎鏃堕棿鏄?鍋滃湪鏌愰〉涓婁笉鍔?锛屽爢閲岄暱鏈熷彧鏈夊嚑鐧?KB 鐨勬椿瀵硅薄銆?      榛樿妗ｄ负浜嗚鍚炲悙濂界湅浼氱暀鐫€澶氫唬鍫嗗拰鍚庡彴 GC 绾跨▼锛岀櫧鐧藉崰鐫€鍑犲崄 MB 鐨勯鐣欍€?      宸ヤ綔绔?GC + 涓嶅苟鍙?+ 涓嶄繚鐣?VM锛氬爢涓€缂╁氨鎶婇〉杩樼粰绯荤粺銆?    -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 0~9，越大越激进：让 GC 宁可多回收几次也别把堆撑大。 -->
+    <!-- 0~9锛岃秺澶ц秺婵€杩涳細璁?GC 瀹佸彲澶氬洖鏀跺嚑娆′篃鍒妸鍫嗘拺澶с€?-->
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
 
-  <!-- 发布目录里只留 exe：框架项目的 pdb 会被一起复制过来，交付时用不上。 -->
+  <!-- 鍙戝竷鐩綍閲屽彧鐣?exe锛氭鏋堕」鐩殑 pdb 浼氳涓€璧峰鍒惰繃鏉ワ紝浜や粯鏃剁敤涓嶄笂銆?-->
   <Target Name="StripSymbolsFromPublish" AfterTargets="Publish">
     <ItemGroup>
       <PublishedPdb Include="$(PublishDir)*.pdb" />
@@ -77,26 +68,16 @@
   </Target>
 
   <!--
-    发布目录 / 单文件里只留「自己 + 载荷」。
+    鍙戝竷鐩綍 / 鍗曟枃浠堕噷鍙暀銆岃嚜宸?+ 杞借嵎銆嶃€?
+    鍧戝湪杩欓噷锛氭妸 @(ReferenceCopyLocalPaths) 娓呯┖鏄病鐢ㄧ殑 鈥斺€?鍙戝竷闃舵
+    _ComputeResolvedCopyLocalPublishAssets 浼氫粠 NuGet 璧勪骇閲嶆柊瑙ｆ瀽涓€閬嶏紝
+    鍗佸洓涓緷璧?dll 涓?libSkiaSharp 鍙堝師鏍峰洖鍒?@(ResolvedFileToPublish)锛堝疄娴?RCLP=2 浣?PUBLISH=18锛夈€?    鎵€浠ュ彧鑳藉湪 ComputeResolvedFilesToPublishList 涔嬪悗鎸夋枃浠跺悕浠?ResolvedFileToPublish 閲屾憳銆?    鐣欎笅鐨勫彧鏈夛細apphost銆乂ibrantbitLauncher.dll锛坧ayload.bin 宓屽湪瀹冮噷闈級銆?    deps.json 涓?runtimeconfig.json锛堣繖涓や釜鐢卞悗闈㈢殑 GeneratePublishDependencyFile 鑷繁琛ヨ繘鏉ワ級銆?
+    椤哄甫鎸夋枃浠跺悕 / 鎵╁睍鍚嶆竻鎺変袱绫绘棤鐢ㄤ笢瑗匡細
 
-    坑在这里：把 @(ReferenceCopyLocalPaths) 清空是没用的 —— 发布阶段
-    _ComputeResolvedCopyLocalPublishAssets 会从 NuGet 资产重新解析一遍，
-    十四个依赖 dll 与 libSkiaSharp 又原样回到 @(ResolvedFileToPublish)（实测 RCLP=2 但 PUBLISH=18）。
-    所以只能在 ComputeResolvedFilesToPublishList 之后按文件名从 ResolvedFileToPublish 里摘。
-    留下的只有：apphost、VibrantbitLauncher.dll（payload.bin 嵌在它里面）、
-    deps.json 与 runtimeconfig.json（这两个由后面的 GeneratePublishDependencyFile 自己补进来）。
-
-    顺带按文件名 / 扩展名清掉两类无用东西：
-
-    1) 上游包误带的测试框架
-       MinecraftLaunch.Base 的 nuspec 把 xunit / Microsoft.NET.Test.Sdk /
-       Microsoft.CodeCoverage 写成了运行时依赖，于是 xunit.v3.*、Microsoft.TestPlatform.*、
-       Microsoft.VisualStudio.TestPlatform.*、testhost.dll 全被塞进包里（约 3 MB）。
-
-    2) 调试器 / 转储分析组件（mscordaccore / mscordbi / DiaSymReader）
-       只在「VS 附加到进程」「dotnet-dump 分析转储」时才加载。
-       副作用：发布版无法再被附加调试，开发调试请用 dotnet build 的产物。
-  -->
+    1) 涓婃父鍖呰甯︾殑娴嬭瘯妗嗘灦
+       MinecraftLaunch.Base 鐨?nuspec 鎶?xunit / Microsoft.NET.Test.Sdk /
+       Microsoft.CodeCoverage 鍐欐垚浜嗚繍琛屾椂渚濊禆锛屼簬鏄?xunit.v3.*銆丮icrosoft.TestPlatform.*銆?       Microsoft.VisualStudio.TestPlatform.*銆乼esthost.dll 鍏ㄨ濉炶繘鍖呴噷锛堢害 3 MB锛夈€?
+    2) 璋冭瘯鍣?/ 杞偍鍒嗘瀽缁勪欢锛坢scordaccore / mscordbi / DiaSymReader锛?       鍙湪銆孷S 闄勫姞鍒拌繘绋嬨€嶃€宒otnet-dump 鍒嗘瀽杞偍銆嶆椂鎵嶅姞杞姐€?       鍓綔鐢細鍙戝竷鐗堟棤娉曞啀琚檮鍔犺皟璇曪紝寮€鍙戣皟璇曡鐢?dotnet build 鐨勪骇鐗┿€?  -->
   <Target Name="TrimPublishPayload" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="CollectPayloadInputs">
     <ItemGroup>
       <_PayloadAssembly Include="@(PayloadEntry)" Condition="'%(Kind)' != 'asset'" />
@@ -105,7 +86,7 @@
       <_PayloadNameMap>;@(_PayloadAssembly->'%(EntryName)');</_PayloadNameMap>
     </PropertyGroup>
     <ItemGroup>
-      <!-- 已经打进 payload.bin 的：从发布列表摘掉，否则 exe 里存两份。 -->
+      <!-- 宸茬粡鎵撹繘 payload.bin 鐨勶細浠庡彂甯冨垪琛ㄦ憳鎺夛紝鍚﹀垯 exe 閲屽瓨涓や唤銆?-->
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.String]::Copy('$(_PayloadNameMap)').Contains(';%(Filename)%(Extension);'))" />
 
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="&#xA;            '%(Extension)' == '.pdb' or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('xunit.')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.TestPlatform')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.TestPlatform')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.CodeCoverage')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.CodeCoverage')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('mscordaccore')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('mscordbi')) or&#xA;            $([System.String]::Copy('%(Filename)').StartsWith('Microsoft.DiaSymReader')) or&#xA;            '%(Filename)' == 'testhost' or&#xA;            '%(Filename)' == 'System.Diagnostics.EventLog.Messages'" />
@@ -121,10 +102,8 @@
   </PropertyGroup>
 
   <!--
-    CurseForge 密钥写成程序集元数据，运行期由 CurseForgeApi 反射读出来。
-    用 AssemblyMetadata 而不是「生成一个 .cs」：单文件发布会把属性一起编译进去，
-    不需要额外维护代码生成步骤，也不会在源码树里留下带密钥的文件。
-  -->
+    CurseForge 瀵嗛挜鍐欐垚绋嬪簭闆嗗厓鏁版嵁锛岃繍琛屾湡鐢?CurseForgeApi 鍙嶅皠璇诲嚭鏉ャ€?    鐢?AssemblyMetadata 鑰屼笉鏄€岀敓鎴愪竴涓?.cs銆嶏細鍗曟枃浠跺彂甯冧細鎶婂睘鎬т竴璧风紪璇戣繘鍘伙紝
+    涓嶉渶瑕侀澶栫淮鎶や唬鐮佺敓鎴愭楠わ紝涔熶笉浼氬湪婧愮爜鏍戦噷鐣欎笅甯﹀瘑閽ョ殑鏂囦欢銆?  -->
   <ItemGroup Condition="'$(CurseForgeApiKey)' != ''">
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>CurseForgeApiKey</_Parameter1>
@@ -140,10 +119,10 @@
     <PackageReference Include="Serilog" Version="4.4.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
     <PackageReference Include="SkiaSharp" Version="3.119.1" />
-    <!-- 原生库按 RID 三选一：都引会让发布清单里混进另外两个平台的文件。 -->
+    <!-- 鍘熺敓搴撴寜 RID 涓夐€変竴锛氶兘寮曚細璁╁彂甯冩竻鍗曢噷娣疯繘鍙﹀涓や釜骞冲彴鐨勬枃浠躲€?-->
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.1" Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('win-'))" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.1" Condition="$(RuntimeIdentifier.StartsWith('linux-'))" />
-    <!-- macOS 的 libSkiaSharp.dylib 是 x86_64 + arm64 的通用二进制，一个包覆盖两个 RID。 -->
+    <!-- macOS 鐨?libSkiaSharp.dylib 鏄?x86_64 + arm64 鐨勯€氱敤浜岃繘鍒讹紝涓€涓寘瑕嗙洊涓や釜 RID銆?-->
     <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="3.119.1" Condition="$(RuntimeIdentifier.StartsWith('osx-'))" />
   </ItemGroup>
 
@@ -153,28 +132,22 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 界面：运行期由 Vibrant.UI 的解析器物化，所以只当资源带上。 -->
+    <!-- 鐣岄潰锛氳繍琛屾湡鐢?Vibrant.UI 鐨勮В鏋愬櫒鐗╁寲锛屾墍浠ュ彧褰撹祫婧愬甫涓娿€?-->
     <EmbeddedResource Include="Ui\**\*.xaml" />
     <None Include="Ui\**\*.xaml" />
   </ItemGroup>
 
   <!--
-    ===== 压缩载荷 =====
+    ===== 鍘嬬缉杞借嵎 =====
 
-    框架依赖的单文件发布**不允许压缩**（NETSDK1176），libSkiaSharp（10.9 MB）、
-    中文字体与壁纸只能原样躺在 exe 里。这里自己压：编译前把「托管依赖 + 原生库 + Assets」
-    打成 payload.bin（Brotli）嵌进程序集，同时把它们从发布列表里摘掉，
-   运行时由 Core/Payload/Payload.cs 解开 —— 托管程序集从内存加载、原生库落缓存、资源按名字取流。
-
-    打包工具在 tools/PayloadPacker（独立小工程，不被引用、不进发布）。
-    payload.bin 的增量条件是「依赖 / 原生库 / 资源有没有变」，只改 .cs 不会重新打包。
-  -->
+    妗嗘灦渚濊禆鐨勫崟鏂囦欢鍙戝竷**涓嶅厑璁稿帇缂?*锛圢ETSDK1176锛夛紝libSkiaSharp锛?0.9 MB锛夈€?    涓枃瀛椾綋涓庡绾稿彧鑳藉師鏍疯汉鍦?exe 閲屻€傝繖閲岃嚜宸卞帇锛氱紪璇戝墠鎶娿€屾墭绠′緷璧?+ 鍘熺敓搴?+ Assets銆?    鎵撴垚 payload.bin锛圔rotli锛夊祵杩涚▼搴忛泦锛屽悓鏃舵妸瀹冧滑浠庡彂甯冨垪琛ㄩ噷鎽樻帀锛?   杩愯鏃剁敱 Core/Payload/Payload.cs 瑙ｅ紑 鈥斺€?鎵樼绋嬪簭闆嗕粠鍐呭瓨鍔犺浇銆佸師鐢熷簱钀界紦瀛樸€佽祫婧愭寜鍚嶅瓧鍙栨祦銆?
+    鎵撳寘宸ュ叿鍦?tools/PayloadPacker锛堢嫭绔嬪皬宸ョ▼锛屼笉琚紩鐢ㄣ€佷笉杩涘彂甯冿級銆?    payload.bin 鐨勫閲忔潯浠舵槸銆屼緷璧?/ 鍘熺敓搴?/ 璧勬簮鏈夋病鏈夊彉銆嶏紝鍙敼 .cs 涓嶄細閲嶆柊鎵撳寘銆?  -->
   <PropertyGroup>
-    <!-- IntermediateOutputPath 在求值阶段还是空的（它由 Microsoft.Common.targets 定义），
-         这里用 MSBuildProjectExtensionsPath（= obj\），求值期就有值。 -->
-    <!-- 按「配置 + RID」分目录：dotnet publish -r linux-x64 会额外跑一次 Debug 子构建，
-         共用同一个 obj/payload.txt 时，Debug 那份（只有 12 条）会覆盖 Release 的 27 条，
-         结果 Linux 包里连第三方 dll 和 libSkiaSharp 都没有，只有 3 MB 的空壳。 -->
+    <!-- IntermediateOutputPath 鍦ㄦ眰鍊奸樁娈佃繕鏄┖鐨勶紙瀹冪敱 Microsoft.Common.targets 瀹氫箟锛夛紝
+         杩欓噷鐢?MSBuildProjectExtensionsPath锛? obj\锛夛紝姹傚€兼湡灏辨湁鍊笺€?-->
+    <!-- 鎸夈€岄厤缃?+ RID銆嶅垎鐩綍锛歞otnet publish -r linux-x64 浼氶澶栬窇涓€娆?Debug 瀛愭瀯寤猴紝
+         鍏辩敤鍚屼竴涓?obj/payload.txt 鏃讹紝Debug 閭ｄ唤锛堝彧鏈?12 鏉★級浼氳鐩?Release 鐨?27 鏉★紝
+         缁撴灉 Linux 鍖呴噷杩炵涓夋柟 dll 鍜?libSkiaSharp 閮芥病鏈夛紝鍙湁 3 MB 鐨勭┖澹炽€?-->
     <PayloadDir>$(MSBuildProjectExtensionsPath)$(Configuration)\$(RuntimeIdentifier)\</PayloadDir>
     <PayloadFile>$(PayloadDir)payload.bin</PayloadFile>
     <PayloadListFile>$(PayloadDir)payload.txt</PayloadListFile>
@@ -183,11 +156,9 @@
 
   <ItemGroup>
     <!--
-      icon.ico 继续由 ApplicationIcon 在编译期塞进 PE 头（窗口 / 任务栏用），
-      但**也要进载荷**：托盘图标是运行期按名字从资源里取的（Shell 的 SetupTray），
-      而开发构建不会把 Assets 复制到输出目录，只排掉的话托盘永远拿不到图标 ——
-      表现就是"托盘什么都不显示"，连日志都只有一行空白。67 KB，值。
-    -->
+      icon.ico 缁х画鐢?ApplicationIcon 鍦ㄧ紪璇戞湡濉炶繘 PE 澶达紙绐楀彛 / 浠诲姟鏍忕敤锛夛紝
+      浣?*涔熻杩涜浇鑽?*锛氭墭鐩樺浘鏍囨槸杩愯鏈熸寜鍚嶅瓧浠庤祫婧愰噷鍙栫殑锛圫hell 鐨?SetupTray锛夛紝
+      鑰屽紑鍙戞瀯寤轰笉浼氭妸 Assets 澶嶅埗鍒拌緭鍑虹洰褰曪紝鍙帓鎺夌殑璇濇墭鐩樻案杩滄嬁涓嶅埌鍥炬爣 鈥斺€?      琛ㄧ幇灏辨槸"鎵樼洏浠€涔堥兘涓嶆樉绀?锛岃繛鏃ュ織閮藉彧鏈変竴琛岀┖鐧姐€?7 KB锛屽€笺€?    -->
     <PayloadAsset Include="Assets\**\*" />
     <EmbeddedResource Include="$(PayloadFile)" LogicalName="payload.bin" />
     <Compile Remove="tools\**" />
@@ -199,21 +170,27 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 资源只在载荷里有一份，输出目录不再复制（否则单文件旁边又多一个目录）。 -->
+    <!-- 璧勬簮鍙湪杞借嵎閲屾湁涓€浠斤紝杈撳嚭鐩綍涓嶅啀澶嶅埗锛堝惁鍒欏崟鏂囦欢鏃佽竟鍙堝涓€涓洰褰曪級銆?-->
     <None Update="Assets\**\*">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
       <CopyToPublishDirectory>Never</CopyToPublishDirectory>
     </None>
   </ItemGroup>
 
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <!-- 寮€鍙戞瀯寤烘病鏈夎浇鑽凤紙payload 鍙湪鍙戝竷鏃舵墦鍖咃級锛屽绾?/ 鍥炬爣杩欎簺 Assets 璺緞
+         鍦?Debug 涓嬬鐩樺拰鍐呭祵涓ゅご閮借惤绌?鈥斺€?鍥剧墖澹佺焊浼氬垏涓嶅嚭鏉ャ€侱ebug 澶嶅埗涓€浠藉埌杈撳嚭鐩綍銆?-->
+    <None Update="Assets\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
   <Target Name="CollectPayloadInputs" AfterTargets="ResolveAssemblyReferences">
     <ItemGroup>
       <!--
-        托管依赖：只收真正会被加载的程序集。排掉三类：
-        (1) 测试框架（MinecraftLaunch.Base 的 nuspec 误带进来的 xunit / TestPlatform）；
-        (2) 原生库 libSkiaSharp —— 它在 @(NativeCopyLocalItems) 里已经有一份，重复收白占 10 MB；
-        (3) 附属语言资源（.resources.dll）：界面只有中英两种。
-      -->
+        鎵樼渚濊禆锛氬彧鏀剁湡姝ｄ細琚姞杞界殑绋嬪簭闆嗐€傛帓鎺変笁绫伙細
+        (1) 娴嬭瘯妗嗘灦锛圡inecraftLaunch.Base 鐨?nuspec 璇甫杩涙潵鐨?xunit / TestPlatform锛夛紱
+        (2) 鍘熺敓搴?libSkiaSharp 鈥斺€?瀹冨湪 @(NativeCopyLocalItems) 閲屽凡缁忔湁涓€浠斤紝閲嶅鏀剁櫧鍗?10 MB锛?        (3) 闄勫睘璇█璧勬簮锛?resources.dll锛夛細鐣岄潰鍙湁涓嫳涓ょ銆?      -->
       <PayloadEntry Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll' and '%(Filename)' != 'libSkiaSharp' and '%(Filename)' != 'testhost' and !$([System.String]::Copy('%(Filename)').EndsWith('.resources')) and !$([System.String]::Copy('%(Filename)').StartsWith('xunit.')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.CodeCoverage')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.CodeCoverage'))">
         <Kind>dll</Kind>
         <EntryName>%(Filename)%(Extension)</EntryName>
@@ -230,9 +207,7 @@
   </Target>
 
   <!--
-    清单每次都写（内容没变就不动文件），再让打包目标把它算进增量条件：
-    只增删条目时文件的修改时间不会变，只看 @(PayloadEntry) 会把旧载荷当成"最新的"。
-  -->
+    娓呭崟姣忔閮藉啓锛堝唴瀹规病鍙樺氨涓嶅姩鏂囦欢锛夛紝鍐嶈鎵撳寘鐩爣鎶婂畠绠楄繘澧為噺鏉′欢锛?    鍙鍒犳潯鐩椂鏂囦欢鐨勪慨鏀规椂闂翠笉浼氬彉锛屽彧鐪?@(PayloadEntry) 浼氭妸鏃ц浇鑽峰綋鎴?鏈€鏂扮殑"銆?  -->
   <Target Name="WritePayloadList" AfterTargets="CollectPayloadInputs">
     <WriteLinesToFile File="$(PayloadListFile)" Lines="@(PayloadEntry->'%(Kind)%09%(EntryName)%09%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>

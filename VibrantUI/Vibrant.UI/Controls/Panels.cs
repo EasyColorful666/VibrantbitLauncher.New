@@ -74,14 +74,9 @@ public class Panel : Element
             child.Render(ctx);
     }
 
-    public override bool Tick(double dt)
-    {
-        var alive = false;
-        foreach (var child in _children)
-            alive |= child.Tick(dt);
-
-        return alive;
-    }
+    // 注意：容器**不要**在这里 tick 子树。Application.TickTree 已经按 VisualChildren
+    // 递归整棵树驱动每个元素，这里再 tick 一遍就是每帧两倍速 —— 嵌套几层容器就几倍速
+    // （子导航 220ms 的转场 25ms 就播完，看起来像"没有转场"，就是这么来的）。
 }
 
 /// <summary>单向堆叠。撑满交叉轴，主轴按内容。</summary>

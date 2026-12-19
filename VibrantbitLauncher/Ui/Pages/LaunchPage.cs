@@ -269,8 +269,20 @@ public sealed class LaunchPage : ShellPage
     private void UpdateStage()
     {
         var version = SelectedVersion();
-        _stageVersion.Text = string.IsNullOrEmpty(version) ? "未选择实例" : version;
-        _stageVersionChip.Text = string.IsNullOrEmpty(version) ? "—" : version;
+        var text = string.IsNullOrEmpty(version) ? "未选择实例" : version;
+        var chip = string.IsNullOrEmpty(version) ? "—" : version;
+
+        // 版本号变了才重播换装动效：同一个值反复刷新（扫盘、回填）不该闪一下
+        if (_stageVersion.Text != text && AppServices.Shell is { } shell)
+        {
+            _stageVersion.Text = text;
+            _stageVersionChip.Text = chip;
+            shell.MotionFx.PlaySwap(_stageVersion);
+            return;
+        }
+
+        _stageVersion.Text = text;
+        _stageVersionChip.Text = chip;
     }
 
     private string? SelectedVersion()

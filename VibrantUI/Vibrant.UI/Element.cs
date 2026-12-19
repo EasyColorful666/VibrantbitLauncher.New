@@ -423,8 +423,17 @@ public abstract class Element
     /// <summary>把一个还没被排布过的元素按"内容尺寸"排在自己的左上角（容器兜底用）。</summary>
     protected void ArrangeChild(Element child, Rect slot)
     {
-        var w = double.IsNaN(child.Width) ? Math.Min(child.DesiredSize.Width, slot.Width) : child.Width;
-        var h = double.IsNaN(child.Height) ? Math.Min(child.DesiredSize.Height, slot.Height) : child.Height;
+        // 显式 Width/Height 是"内容尺寸"，DesiredSize 已经把它和外边距加在一起；
+        // 槽位同样必须包含外边距 —— 否则下面的 Arrange 一扣 Margin 就把元素本身裁短
+        // （导航舱 Width=64 + 左边距 12 会被排成 52 宽，而测量时仍按 64 算，内部列宽对不上）。
+        var marginW = child.Margin.Left + child.Margin.Right;
+        var marginH = child.Margin.Top + child.Margin.Bottom;
+        var w = double.IsNaN(child.Width)
+            ? Math.Min(child.DesiredSize.Width, slot.Width)
+            : child.Width + marginW;
+        var h = double.IsNaN(child.Height)
+            ? Math.Min(child.DesiredSize.Height, slot.Height)
+            : child.Height + marginH;
 
         if (child.HorizontalAlignment == HAlign.Stretch && double.IsNaN(child.Width))
             w = slot.Width;
