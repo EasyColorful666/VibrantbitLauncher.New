@@ -111,6 +111,20 @@ namespace VibrantbitLauncher.Services
         public bool ShowHomeInstanceOverview { get; set; } = true;
         public bool ShowHomeShortcuts { get; set; } = true;
 
+        // ===== 启动页 · 自定义布局 =====
+
+        /// <summary>
+        /// 启动页中间显示的自定义卡片 id 列表（按添加顺序排列）。
+        /// 预设见 <c>HomeCards</c>；空列表表示不显示任何自定义卡片。
+        /// </summary>
+        public List<string> HomeCustomCards { get; set; } = new();
+
+        /// <summary>启动页「便签」卡片里写的文字。</summary>
+        public string HomeNote { get; set; } = string.Empty;
+
+        /// <summary>累计游玩时长（秒）：每次游戏进程退出时把本次会话时长累加进来。</summary>
+        public long PlayTimeSeconds { get; set; }
+
         /// <summary>启动时自动恢复上次登录的账户（见 <see cref="AccountRestorer"/>）。</summary>
         public bool AutoLoginLastAccount { get; set; } = true;
 
@@ -523,6 +537,19 @@ namespace VibrantbitLauncher.Services
                     Serilog.Log.Error(ex, "配置保存失败：{Path}", ConfigPath);
                 }
             }
+        }
+
+        // ===== 游玩时长 =====
+
+        /// <summary>把一次游戏会话的时长累加进总游玩时长并落盘。</summary>
+        public static void AddPlayTime(TimeSpan duration)
+        {
+            var seconds = (long)Math.Round(duration.TotalSeconds);
+            if (seconds <= 0)
+                return;
+
+            Current.PlayTimeSeconds = Math.Max(0, Current.PlayTimeSeconds) + seconds;
+            Save();
         }
 
         // ===== 账户保存（直接使用 MinecraftLaunch 类型） =====

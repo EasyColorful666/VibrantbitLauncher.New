@@ -315,6 +315,11 @@ public sealed class Shell
             if (center.X < 0 || center.Y < 0
                 || center.X > App.ClientSize.Width || center.Y > App.ClientSize.Height)
                 continue;
+
+            // 滚动容器会把内容裁在视口里：中心点落在视口外的按钮同样点不到，不算漏
+            if (IsClippedOut(button, root, center))
+                continue;
+
             var hit = root.HitTest(center);
 
             // 排障开关：关掉冒泡，直接拿"最深命中"比较 —— 用来确认这条检查真的能抓到问题
@@ -341,6 +346,26 @@ public sealed class Shell
             point = new Point(point.X + e.Bounds.X, point.Y + e.Bounds.Y);
 
         return point;
+    }
+
+    /// <summary>
+    /// 根坐标下的点是否已经落在某个裁剪祖先（滚动视口 / ClipToBounds 容器）之外。
+    /// 这种按钮肉眼只露出半截、中心点被裁掉，命中不到自己是布局的必然结果，不该报成问题。
+    /// </summary>
+    private static bool IsClippedOut(Element element, Element root, Point center)
+    {
+        for (var ancestor = element.Parent; ancestor is not null && !ReferenceEquals(ancestor, root); ancestor = ancestor.Parent)
+        {
+            if (ancestor is not ScrollViewer && !ancestor.ClipToBounds)
+                continue;
+
+            var origin = ToRoot(ancestor, root, new Point(0, 0));
+            var viewport = new Rect(origin.X, origin.Y, ancestor.Bounds.Width, ancestor.Bounds.Height);
+            if (!viewport.Contains(center))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>

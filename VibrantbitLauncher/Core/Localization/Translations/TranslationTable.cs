@@ -23,6 +23,7 @@ internal static class TranslationTable
         _loaded = true;
 
         UiShell.AddTo(En);
+        UiHome.AddTo(En);
         UiSettings.AddTo(En);
         UiTools.AddTo(En);
         UiMessages1.AddTo(En);

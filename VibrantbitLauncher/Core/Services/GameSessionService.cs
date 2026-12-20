@@ -115,16 +115,32 @@ public sealed class GameSessionService
     /// <summary>登记一次退出。找不到对应进程号时静默忽略。</summary>
     public void MarkStopped(int processId)
     {
-        bool removed;
+        GameSession? stopped = null;
         lock (_gate)
         {
-            removed = _sessions.Remove(processId);
+            if (_sessions.TryGetValue(processId, out stopped))
+                _sessions.Remove(processId);
+            else
+                stopped = null;
         }
 
-        if (!removed)
+        if (stopped is null)
             return;
 
-        Log.Information("游戏会话结束：PID {Pid}", processId);
+        // 游玩时长在会话结束时累加：以会话登记的启动时刻为准，
+        // 进程被系统/玩家秒退也不会把「刚启动这几秒」算成很长一段时间。
+        try
+        {
+            var elapsed = DateTime.Now - stopped.StartedAt;
+            if (elapsed > TimeSpan.Zero && elapsed < TimeSpan.FromDays(2))
+                SettingsService.AddPlayTime(elapsed);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "累计游玩时长失败");
+        }
+
+        Log.Information("游戏会话结束：PID {Pid}（时长 {Minutes:0.#} 分钟）", processId, (DateTime.Now - stopped.StartedAt).TotalMinutes);
         NotifyChanged();
     }
 
