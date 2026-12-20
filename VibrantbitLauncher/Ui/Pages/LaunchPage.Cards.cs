@@ -9,7 +9,7 @@ namespace VibrantbitLauncher.Pages;
 
 /// <summary>
 /// 启动页中间的自定义卡片：时钟 / 快捷开关 / 游玩时长 / 快速开始 / 便签 / 随机启动 / 游戏目录 / 运行环境。
-/// 卡片位置来自「自定义布局」页写下的 <see cref="AppSettings.HomeLayout"/>（id + 横向占比 + 纵向像素），
+/// 卡片位置来自「设置 → 自定义布局」写下的 <see cref="AppSettings.HomeLayout"/>（id + 横向占比 + 纵向像素），
 /// 这里按 id 还原成真正的控件，按坐标摆进 <see cref="LayoutCanvas"/>；未知 id 静默跳过，不破坏整页。
 /// </summary>
 public sealed partial class LaunchPage

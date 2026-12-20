@@ -51,6 +51,11 @@ public sealed class LaunchComboButton : Element
 
     public bool Bold { get; set; } = true;
 
+    /// <summary>
+    /// 主字下那一行「当前游戏：xxx」小字。右上舞台已经写着当前实例的页面把它关掉，避免重复。
+    /// </summary>
+    public bool ShowSubtitle { get; set; } = true;
+
     /// <summary>没有可用版本时置灰：不再弹出列表，也点不动。</summary>
     public bool HasVersions { get; set; } = true;
 
@@ -97,7 +102,7 @@ public sealed class LaunchComboButton : Element
         return _subLayout;
     }
 
-    private double TextBlockWidth => Math.Max(Layout().Width, SubLayout().Width);
+    private double TextBlockWidth => ShowSubtitle ? Math.Max(Layout().Width, SubLayout().Width) : Layout().Width;
 
     /// <summary>从播放三角左缘到箭头右缘的可见宽度（不含两端留白）。</summary>
     private double InkContentWidth
@@ -208,7 +213,6 @@ public sealed class LaunchComboButton : Element
         ctx.FillRoundRect(rect, radius, fill);
 
         var layout = Layout();
-        var sub = SubLayout();
         var x = (width - InkContentWidth) / 2;   // 可见内容的左边缘：两边留白因此相等
         var centerY = height / 2;
 
@@ -217,12 +221,21 @@ public sealed class LaunchComboButton : Element
             new Rect(Math.Round(x - PlayBoxInset), Math.Round(centerY - PlayBox / 2), PlayBox, PlayBox), iconColor, 0);
         x += PlayInkWidth + IconTextGap;
 
-        // 主字 + 一行小字：整块垂直居中，左对齐
-        const double subGap = 2;
-        var textTop = Math.Round(centerY - (layout.Height + subGap + sub.Height) / 2);
-        layout.Draw(ctx, Math.Round(x), textTop, foreground);
-        sub.Draw(ctx, Math.Round(x), textTop + layout.Height + subGap,
-            HasVersions ? foreground.Fade(0.78) : theme.TextDisabled);
+        if (ShowSubtitle)
+        {
+            // 主字 + 一行小字：整块垂直居中，左对齐
+            const double subGap = 2;
+            var textTop = Math.Round(centerY - (layout.Height + subGap + SubLayout().Height) / 2);
+            layout.Draw(ctx, Math.Round(x), textTop, foreground);
+            SubLayout().Draw(ctx, Math.Round(x), textTop + layout.Height + subGap,
+                HasVersions ? foreground.Fade(0.78) : theme.TextDisabled);
+        }
+        else
+        {
+            // 只有主字：垂直居中
+            layout.Draw(ctx, Math.Round(x), Math.Round(centerY - layout.Height / 2), foreground);
+        }
+
         x += TextBlockWidth;
 
         // 竖线 + 下拉箭头：窄窄一段，读起来是「一颗按钮，右边能展开」

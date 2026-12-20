@@ -1,24 +1,23 @@
-<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-
-  <Grid Classes="page">
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
 
   <!--
       ============================================================================
       启动页 · 首页
       ============================================================================
 
-          ┌─────────────┐
-          │ 当前身份      │
-          │ 头像 名字 类型 │
-          └─────────────┘
+          ┌─────────────┐  ┌───────────────────────────────────────────────┐
+          │ 当前身份      │  │ 当前实例                                       │
+          │ 头像 名字 类型 │  │ 版本 · 体量 · 最近                             │
+          └─────────────┘  └───────────────────────────────────────────────┘
 
-          ┌───────────────────────────────────────────────┐
-          │  自定义卡片区（设置 → 自定义布局 里添加）      │
-          └───────────────────────────────────────────────┘
+          ┌───────────────────────────────────────────────────────────────┐
+          │  自定义卡片区（设置 → 自定义布局 里勾选）                       │
+          └───────────────────────────────────────────────────────────────┘
 
           [ ▶ 启动游戏 | ⌃ ]  [版本设置]  [工具箱]  [配装码]
 
-      版式只有三块：左上当前身份卡、中间由用户决定放什么的卡片区、
+      版式只有三块：顶部左右两张固定卡、中间由用户决定放什么的卡片区、
       压在最底下的操作栏。没有页头标题 —— 这一页本来就叫「启动」。
   -->
 
@@ -29,10 +28,11 @@
     <RowDefinition Height="Auto" />
   </Grid.RowDefinitions>
 
-  <!--  ==================== 顶部：当前身份  ====================  -->
-  <Grid x:Name="topRow" Grid.Row="0">
+  <!--  ==================== 顶部：左账户 · 右当前实例  ====================  -->
+  <Grid x:Name="topRow" Grid.Row="0" ColumnSpacing="28">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="340" />
+      <ColumnDefinition Width="*" />
     </Grid.ColumnDefinitions>
 
     <!--  ── 左上：当前身份 ──  -->
@@ -40,7 +40,7 @@
             VerticalAlignment="Top">
       <Grid>
         <!--  显式 Auto 行：Grid 默认行列是 *，不声明的话第二轮以有限高度测量时
-              会把卡片 DesiredSize 撑满整行高度，VerticalAlignment="Top" 也就失效了  -->
+              会把卡片 DesiredSize 撑到和右侧实例卡一样高，VerticalAlignment="Top" 也就失效了  -->
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -74,11 +74,71 @@
         </StackPanel>
       </Grid>
     </Border>
+
+    <!--  ── 右上：当前实例舞台 ──  -->
+    <Border x:Name="launchStage" Grid.Column="1" Classes="hero" IsVisible="{Binding ShowLaunchCard}">
+      <StackPanel Spacing="0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+
+          <TextBlock Grid.Column="0" Classes="eyebrow" Text="当前实例" />
+          <TextBlock x:Name="greetingText" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                     Classes="caption" Text="{Binding GreetingText}" IsVisible="{Binding ShowGreeting}" />
+        </Grid>
+
+        <TextBlock x:Name="stageVersion" Margin="0,6,0,0" Classes="display" Text="未选择实例" />
+
+        <StackPanel Margin="0,14,0,0" Orientation="Horizontal" Spacing="8">
+          <Border Classes="chip">
+            <TextBlock Classes="caption" Text="Minecraft" />
+          </Border>
+          <Border Classes="chip">
+            <TextBlock x:Name="stageVersionChip" Classes="caption" Text="—" />
+          </Border>
+        </StackPanel>
+
+        <StackPanel x:Name="instanceOverview" IsVisible="{Binding ShowInstanceOverview}">
+          <Border Margin="0,20,0,0" Classes="hr" />
+
+          <!--  指标条：有几个实例、占了多少盘 —— 启动器上唯一值得常驻的两个数  -->
+          <Grid Margin="0,16,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Spacing="5">
+              <TextBlock Classes="value" Text="{Binding InstanceCountText}" />
+              <TextBlock Classes="caption" Text="已安装" />
+            </StackPanel>
+
+            <Border Grid.Column="1" Width="1" Height="36" Margin="24,0" VerticalAlignment="Center" Classes="divider" />
+
+            <StackPanel Grid.Column="2" Spacing="5">
+              <TextBlock Classes="value" Text="{Binding InstanceSizeText}" />
+              <TextBlock Classes="caption" Text="总大小" />
+            </StackPanel>
+          </Grid>
+        </StackPanel>
+
+        <!--  最近用过的实例：可见性只由代码决定（SyncRecent），不写绑定  -->
+        <StackPanel x:Name="recentRow" Margin="0,16,0,0" Orientation="Horizontal" Spacing="2"
+                    IsVisible="False">
+          <TextBlock Margin="0,0,6,0" VerticalAlignment="Center" Classes="caption" Text="最近" />
+          <StackPanel x:Name="recentHost" Orientation="Horizontal" Spacing="2" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
   </Grid>
 
   <!--  ==================== 中间：自定义卡片区  ====================
-        画布（LayoutCanvas）由代码塞进 customScroll.Child：卡片位置来自「设置 → 自定义布局」，
-        按勾选顺序从左到右、从上到下排。没摆任何卡片时这块是空的 —— 页面上只剩顶部身份卡与底部操作栏。  -->
+        画布（LayoutCanvas）由代码塞进 customScroll.Child：卡片由「设置 → 自定义布局」勾选，
+        按勾选顺序从左到右、从上到下排。没勾任何卡片时这块是空的 ——
+        页面上只剩顶部两张固定卡与底部操作栏。  -->
   <ScrollViewer x:Name="customScroll" Grid.Row="1" Margin="0,16,0,0" ShowScrollBar="True" />
 
   <!--  ==================== Java 自动安装通知条  ====================
@@ -136,77 +196,5 @@
     <Button Classes="subtle" Text="版本设置" Click="OnVersionSettingsClick" />
     <Button Classes="subtle" Text="工具箱" Click="OnToolsClick" />
     <Button Classes="subtle" Text="配装码" Click="OnLoadoutCodeClick" />
-    <Button Classes="subtle" Text="自定义布局" Click="OnCustomLayoutClick" />
   </StackPanel>
-
-  </Grid>
-
-  <!--  ==================== 布局模式遮层罩  ====================
-        不是单独页面：点「自定义布局」后盖在整页上的罩子（底色由代码按主题填），
-        罩里复用同一套画布与卡片编辑，右下角「退出」「保存」。
-        必须放在内容网格外面当兄弟：放进 4 行网格里当跨行子元素会撑大星号行，画布把底栏挤出窗口。  -->
-  <Border x:Name="layoutLayer" IsVisible="False" ClipToBounds="True">
-    <Grid>
-      <Grid.RowDefinitions>
-        <RowDefinition Height="Auto" />
-        <RowDefinition Height="*" />
-        <RowDefinition Height="Auto" />
-      </Grid.RowDefinitions>
-
-      <!--  顶部：标题 + 说明 + 恢复推荐 / 清空画布  -->
-      <Border Grid.Row="0" Classes="group" Padding="16,12">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="Auto" />
-          </Grid.ColumnDefinitions>
-
-          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-            <TextBlock Classes="eyebrow" Text="布局模式" VerticalAlignment="Center" />
-            <TextBlock Classes="caption" Text="把底栏的控件拖进画布，按住卡片拖动换位置；退出不会保存本次改动"
-                       VerticalAlignment="Center" />
-          </StackPanel>
-
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-            <Button Classes="subtle" Text="恢复推荐" Click="OnLayoutRestoreRecommended" />
-            <Button Classes="subtle" Text="清空画布" Click="OnLayoutClearCanvas" />
-          </StackPanel>
-        </Grid>
-      </Border>
-
-      <!--  画布：ScrollViewer 的 Child 由代码设成布局画布  -->
-      <Border Grid.Row="1" Margin="0,12,0,0" Classes="sunken" Padding="0" ClipToBounds="True">
-        <Grid>
-          <ScrollViewer x:Name="layoutScroll" ShowScrollBar="True" />
-          <TextBlock x:Name="layoutEmptyHint" Classes="tertiary"
-                     Text="画布还是空的，把底栏的卡片拖进来"
-                     HorizontalAlignment="Center" VerticalAlignment="Center" />
-        </Grid>
-      </Border>
-
-      <!--  底部：左边可拖拽的控件栏，右边遮层罩右下角的「退出」「保存」  -->
-      <Grid Grid.Row="2" Margin="0,12,0,0">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="Auto" />
-        </Grid.ColumnDefinitions>
-
-        <Border Grid.Column="0" Classes="group" Padding="16,12,16,14">
-          <StackPanel Spacing="8">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock Classes="eyebrow" Text="可用控件" VerticalAlignment="Center" />
-              <TextBlock Classes="caption" Text="拖进画布添加；点一下也能直接放进空位" VerticalAlignment="Center" />
-            </StackPanel>
-            <WrapPanel x:Name="layoutPaletteHost" Orientation="Horizontal" HorizontalSpacing="8" VerticalSpacing="8" />
-          </StackPanel>
-        </Border>
-
-        <StackPanel Grid.Column="1" Margin="14,0,0,0" Orientation="Horizontal" Spacing="8"
-                    VerticalAlignment="Bottom">
-          <Button Classes="subtle" Text="退出" Click="OnLayoutExitClick" />
-          <Button Classes="primary" Text="保存" Click="OnLayoutSaveClick" />
-        </StackPanel>
-      </Grid>
-    </Grid>
-  </Border>
 </Grid>
