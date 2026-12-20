@@ -14,6 +14,18 @@ internal static class UiHome
         d["总大小"] = "Total size";
         d["最近"] = "Recent";
 
+        // ===== 启动页 · 实例列表与运行环境 =====
+        d["左边挑一个实例，右边直接开始游戏。"] =
+            "Pick an instance on the left and start playing right away.";
+        d["重新扫描"] = "Rescan";
+        d["全部实例"] = "All instances";
+        d["添加"] = "Add";
+        d["正在扫描实例…"] = "Scanning instances…";
+        d["还没有实例，点右上角「添加」下载一个"] =
+            "No instances yet — hit Add at the top right to download one";
+        d["请先选择一个实例"] = "Select an instance first";
+        d["启动游戏时使用这个 Java"] = "The game launches with this Java";
+
         // ===== 启动页 · 自定义卡片目录 =====
         d["时钟"] = "Clock";
         d["显示当前的时、分、秒与日期，每秒跟着走"] =

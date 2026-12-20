@@ -3,9 +3,8 @@ using SkiaSharp;
 namespace VibrantbitLauncher;
 
 /// <summary>
-/// 启动页的主按钮：「▶ 启动游戏 / 当前游戏：xxx | ⌃」—— 一整颗强调色按钮，
-/// 主字下方压一行当前游戏的小字，右侧用细竖线隔出一段下拉箭头。
-/// 点任意位置都会在按钮上方展开版本列表（由页面负责弹层），外观与原来的「启动游戏」主按钮同源。
+/// 启动页的主按钮：「▶ 启动游戏」—— 一整颗强调色按钮。
+/// 可选的下拉小字（当前游戏）与右侧箭头都能关掉；点击行为由页面决定（直接启动或弹版本列表）。
 /// </summary>
 public sealed class LaunchComboButton : Element
 {
@@ -55,6 +54,11 @@ public sealed class LaunchComboButton : Element
     /// 主字下那一行「当前游戏：xxx」小字。右上舞台已经写着当前实例的页面把它关掉，避免重复。
     /// </summary>
     public bool ShowSubtitle { get; set; } = true;
+
+    /// <summary>
+    /// 右侧的竖线 + 下拉箭头。实例改在列表里选的页面把它关掉，按钮只剩「▶ 启动游戏」。
+    /// </summary>
+    public bool ShowChevron { get; set; } = true;
 
     /// <summary>没有可用版本时置灰：不再弹出列表，也点不动。</summary>
     public bool HasVersions { get; set; } = true;
@@ -106,7 +110,8 @@ public sealed class LaunchComboButton : Element
 
     /// <summary>从播放三角左缘到箭头右缘的可见宽度（不含两端留白）。</summary>
     private double InkContentWidth
-        => PlayInkWidth + IconTextGap + TextBlockWidth + DividerBefore + 1 + DividerAfter + ChevronBox;
+        => PlayInkWidth + IconTextGap + TextBlockWidth
+           + (ShowChevron ? DividerBefore + 1 + DividerAfter + ChevronBox : 0);
 
     private double ContentWidth => EdgePadding * 2 + InkContentWidth;
 
@@ -237,6 +242,9 @@ public sealed class LaunchComboButton : Element
         }
 
         x += TextBlockWidth;
+
+        if (!ShowChevron)
+            return;
 
         // 竖线 + 下拉箭头：窄窄一段，读起来是「一颗按钮，右边能展开」
         x += DividerBefore;

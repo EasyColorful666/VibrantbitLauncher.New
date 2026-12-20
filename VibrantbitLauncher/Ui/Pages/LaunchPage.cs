@@ -1,3 +1,4 @@
+using MinecraftLaunch.Base.Models.Game;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using VibrantbitLauncher.Services;
@@ -7,19 +8,21 @@ using VibrantbitLauncher.ViewModels.Windows;
 namespace VibrantbitLauncher.Pages;
 
 /// <summary>
-/// 启动页：左上当前身份、右上当前实例、中间自定义卡片区、最底下操作栏。
+/// 启动页：页头 + 左侧实例列表 + 右侧三张卡（当前身份 / 当前实例 / 运行环境）+ 底部操作栏。
 ///
 /// <para>
-/// 原来的左栏版本列表与右栏快捷设置都撤掉了：
-/// 选版本 + 启动合并成底部一颗组合按钮（点开在按钮上方列出版本），
-/// Java / 目录 / 外观这些低频项回到设置页；中间留白交给「设置 → 自定义布局」勾选的预设卡片。
+/// 选实例在左边的列表里点（选中行带强调色底与左缘色条），底部「启动游戏」直接启动选中项；
+/// Java 在右下「运行环境」卡里挑，不选则启动前自动匹配。
 /// </para>
 /// </summary>
 public sealed partial class LaunchPage : ShellPage
 {
     private readonly RunPageViewModel _vm = AppServices.Launch;
 
+    private PageHeader _header = null!;
     private StackPanel _launchActions = null!;
+    private StackPanel _instanceListHost = null!;
+    private TextBlock _instanceEmpty = null!;
     private Border _launchStage = null!;
     private StackPanel _recentRow = null!;
     private StackPanel _recentHost = null!;
@@ -27,21 +30,25 @@ public sealed partial class LaunchPage : ShellPage
     private TextBlock _stageVersionChip = null!;
     private Border _avatarRing = null!;
     private Border _presenceDot = null!;
-    private LayoutCanvas _customCanvas = null!;
-    private ScrollViewer _customScroll = null!;
+    private ComboBox _javaBox = null!;
+    private TextBlock _envHint = null!;
     private LaunchComboButton _launchCombo = null!;
+
+    /// <summary>下拉框里的 Java 列表（与 combo.Items 一一对应）。</summary>
+    private readonly List<JavaEntry> _javaEntries = new();
+    private bool _javaSyncing;
 
     /// <summary>当前选中的版本 id。版本列表每次扫盘都会整体重建，所以只记字符串。</summary>
     private string _selectedVersionId = string.Empty;
-
-    /// <summary>一秒一次刷新时钟 / 游玩时长卡片（页面隐藏即停）。</summary>
-    private Timer? _ticker;
 
     public LaunchPage()
     {
         Load("Ui.Pages.LaunchPage.xaml", _vm);
 
+        _header = Find<PageHeader>("header");
         _launchActions = Find<StackPanel>("launchActions");
+        _instanceListHost = Find<StackPanel>("instanceListHost");
+        _instanceEmpty = Find<TextBlock>("instanceEmpty");
         _launchStage = Find<Border>("launchStage");
         _recentRow = Find<StackPanel>("recentRow");
         _recentHost = Find<StackPanel>("recentHost");
@@ -49,28 +56,25 @@ public sealed partial class LaunchPage : ShellPage
         _stageVersionChip = Find<TextBlock>("stageVersionChip");
         _avatarRing = Find<Border>("avatarRing");
         _presenceDot = Find<Border>("presenceDot");
-        _customScroll = Find<ScrollViewer>("customScroll");
+        _javaBox = Find<ComboBox>("javaBox");
+        _envHint = Find<TextBlock>("envHint");
 
-        // 自定义卡片画布：卡片位置来自「设置 → 自定义布局」的 HomeLayout 坐标
-        _customCanvas = new LayoutCanvas();
-        _customScroll.Child = _customCanvas;
+        // 页头右侧：重新扫盘（丢掉 Java 扫描缓存，装完新 JDK 不用重启启动器）
+        _header.Actions = new Button("重新扫描", ButtonKind.Subtle, () => _vm.RefreshCommand.Execute(null));
 
-        // 组合按钮：整颗强调色，右侧一段下拉箭头；列表由页面负责向上弹出。
-        // 右上舞台已经写着当前实例，按钮下面那行小字就不重复了。
-        _launchCombo = new LaunchComboButton { ShowSubtitle = false };
-        _launchCombo.Click += OnLaunchComboClick;
+        // 主按钮：实例在左边列表里选好，这颗按钮只负责启动
+        _launchCombo = new LaunchComboButton { ShowSubtitle = false, ShowChevron = false };
+        _launchCombo.Click += OnLaunchButtonClick;
         _launchActions.Insert(0, _launchCombo);
 
+        // Java 下拉框：选中即写进设置，启动时按这里挑
+        InitJavaCombo();
+
         // 版本列表是异步扫盘填进去的：只订阅一次集合变化，
-        // 扫完盘 / 切换目录后自动重新对应对齐组合按钮与舞台。
+        // 扫完盘 / 切换目录后自动对齐列表、组合按钮与舞台。
         _vm.MinecraftVersions.CollectionChanged += OnVersionListChanged;
         _vm.RecentInstances.CollectionChanged += OnRecentListChanged;
         _vm.PropertyChanged += OnViewModelChanged;
-
-        if (AppServices.GameSession is { } sessions)
-            sessions.Changed += OnSessionChanged;
-
-        BuildCustomCards();
     }
 
     public override void OnShown()
@@ -78,8 +82,7 @@ public sealed partial class LaunchPage : ShellPage
         _vm.LoadCommand.Execute(null);
         SyncVersionState();
         PaintIdentity();
-        RefreshDynamicCards();
-        StartTicker();
+        RefreshEnvCard();
     }
 
     public override void OnHidden()
@@ -88,17 +91,12 @@ public sealed partial class LaunchPage : ShellPage
         _vm.MinecraftVersions.CollectionChanged -= OnVersionListChanged;
         _vm.RecentInstances.CollectionChanged -= OnRecentListChanged;
         _vm.PropertyChanged -= OnViewModelChanged;
-
-        if (AppServices.GameSession is { } sessions)
-            sessions.Changed -= OnSessionChanged;
-
-        StopTicker();
     }
 
     private void OnVersionListChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncVersionState();
 
-    /// <summary>最近游玩的集合变了（扫盘完成时整体重建），「快速开始」卡片重新挑按钮。</summary>
-    private void OnRecentListChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshQuickStartCard();
+    /// <summary>最近游玩的集合变了（扫盘完成时整体重建），「最近」一行重新挑按钮。</summary>
+    private void OnRecentListChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncRecent();
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -121,12 +119,10 @@ public sealed partial class LaunchPage : ShellPage
         }
     }
 
-    private void OnSessionChanged() => Ui.Post(RefreshPlayTimeCard);
-
-    //  ==================== 版本与舞台  ====================
+    //  ==================== 实例列表 ====================
 
     /// <summary>
-    /// 版本列表变化后对齐三处：组合按钮能否点、当前选中的版本、右上舞台上的版本号。
+    /// 版本列表变化后对齐四处：左侧列表、组合按钮能否点、当前选中的版本、右上舞台。
     /// 旧选中 id 如果还在就保留（不要每次扫盘都把用户选的版本跳回第一个）。
     /// </summary>
     private void SyncVersionState()
@@ -153,8 +149,79 @@ public sealed partial class LaunchPage : ShellPage
             }
         }
 
+        BuildInstanceList();
         SyncRecent();
         UpdateStage();
+    }
+
+    /// <summary>按扫描结果重建左侧实例列表；选中的行带强调色底和左缘色条。</summary>
+    private void BuildInstanceList()
+    {
+        _instanceListHost.Clear();
+
+        var versions = _vm.MinecraftVersions;
+        var theme = Theme.Current;
+        var selectedId = SelectedVersionId();
+
+        foreach (var version in versions)
+        {
+            var id = version.Version;
+            var selected = string.Equals(id, selectedId, StringComparison.Ordinal);
+
+            // 左缘色条：只在选中行出现
+            var bar = new Border
+            {
+                Width = 3,
+                Height = 30,
+                CornerRadius = 2,
+                VerticalAlignment = VAlign.Center,
+                Background = theme.Accent,
+                IsVisible = selected,
+                Margin = new Thickness(2, 0, 4, 0)
+            };
+
+            var icon = new IconView { IconData = IconPaths.Box, Size = 22, VerticalAlignment = VAlign.Center };
+
+            var textCol = new StackPanel { Spacing = 2, VerticalAlignment = VAlign.Center };
+            textCol.Add(new TextBlock(id, 14, true) { Foreground = theme.TextPrimary });
+            textCol.Add(new TextBlock("Minecraft", 12) { Foreground = theme.TextSecondary });
+
+            var row = new Grid { ColumnSpacing = 10 };
+            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star()));
+            row.Add(bar);
+            Grid.SetColumn(bar, 0);
+            row.Add(icon);
+            Grid.SetColumn(icon, 1);
+            row.Add(textCol);
+            Grid.SetColumn(textCol, 2);
+
+            var rowCard = new Border(row, theme.RadiusM)
+            {
+                Padding = new Thickness(10, 8),
+                Background = selected ? theme.Accent.Fade(0.12) : null
+            };
+
+            var button = new Button { Content = rowCard, Kind = ButtonKind.Subtle, Padding = new Thickness(0) };
+            button.Click += () =>
+            {
+                if (string.Equals(_selectedVersionId, id, StringComparison.Ordinal))
+                    return;
+
+                _selectedVersionId = id;
+                _vm.SelectedVersion = id;
+                UpdateStage();
+                BuildInstanceList();
+            };
+
+            _instanceListHost.Add(button);
+        }
+
+        _instanceEmpty.IsVisible = versions.Count == 0;
+        _instanceEmpty.Text = _vm.IsRefreshing
+            ? "正在扫描实例…"
+            : "还没有实例，点右上角「添加」下载一个";
     }
 
     private void SyncRecent()
@@ -182,6 +249,7 @@ public sealed partial class LaunchPage : ShellPage
                 _selectedVersionId = id;
                 _vm.SelectedVersion = id;
                 UpdateStage();
+                BuildInstanceList();
             };
 
             _recentHost.Add(button);
@@ -232,39 +300,18 @@ public sealed partial class LaunchPage : ShellPage
             ? null
             : _vm.MinecraftVersions.FirstOrDefault(v => v.Version == _selectedVersionId);
 
-    //  ==================== 主操作  ====================
+    //  ==================== 主操作 ====================
 
-    /// <summary>
-    /// 「启动游戏 ▾」：在按钮上方弹出原来的版本列表；点某一项即选中并启动。
-    /// </summary>
-    private void OnLaunchComboClick()
+    /// <summary>启动选中的实例；没选（列表为空）时提示。</summary>
+    private void OnLaunchButtonClick()
     {
-        var versions = _vm.MinecraftVersions.ToList();
-        if (versions.Count == 0)
+        if (SelectedRow() is not { } version)
         {
-            AppServices.Notifications?.Warning("还没有可启动的版本", "启动游戏");
+            AppServices.Notifications?.Warning(_vm.IsRefreshing ? "正在扫描实例，稍等一下" : "还没有可启动的版本", "启动游戏");
             return;
         }
 
-        // 下拉列表比默认菜单大一档：版本号是这一页最常点的东西，字大、行高，扫一眼就能挑
-        var menu = new Menu { Padding = new Thickness(8) };
-        foreach (var version in versions)
-        {
-            var item = new MenuItem(version.Version)
-            {
-                FontSize = 16,
-                Height = 44,
-                MinWidth = 200
-            };
-            if (string.Equals(version.Version, _selectedVersionId, StringComparison.Ordinal))
-                item.Shortcut = "当前";
-
-            var picked = version;
-            item.Click += () => LaunchVersion(picked);
-            menu.AddItem(item);
-        }
-
-        Overlay.ShowMenu(menu, _launchCombo, Placement.Top, 6);
+        LaunchVersion(version);
     }
 
     /// <summary>选中某个实例并立刻启动它。</summary>
@@ -276,12 +323,15 @@ public sealed partial class LaunchPage : ShellPage
         version.RunCommand?.Execute(version.Version);
     }
 
+    /// <summary>「添加」：进下载中心并预选原版分类。</summary>
+    private void OnAddInstanceClick() => AppNavigation.NavigateToDownload(0);
+
     /// <summary>「版本设置」：带着版本号进版本管理页，直接展开这个实例。</summary>
     private void OnVersionSettingsClick()
     {
         if (SelectedRow() is not { } version)
         {
-            AppServices.Notifications?.Warning("请先选择一个版本", "提示");
+            AppServices.Notifications?.Warning("请先选择一个实例", "提示");
             return;
         }
 
@@ -292,7 +342,7 @@ public sealed partial class LaunchPage : ShellPage
     {
         if (SelectedRow() is not { } version)
         {
-            AppServices.Notifications?.Warning("请先选择一个版本", "提示");
+            AppServices.Notifications?.Warning("请先选择一个实例", "提示");
             return;
         }
 
@@ -304,7 +354,81 @@ public sealed partial class LaunchPage : ShellPage
     /// </summary>
     private void OnLoadoutCodeClick() => AppServices.Shell?.ShowLoadoutImport();
 
-    //  ==================== Java 自动安装条  ====================
+    //  ==================== 运行环境卡（Java） ====================
+
+    private static string DescribeJava(JavaEntry java)
+        => string.IsNullOrWhiteSpace(java.JavaVersion)
+            ? java.JavaPath
+            : $"{java.JavaVersion} · {java.JavaPath}";
+
+    /// <summary>
+    /// 下拉框：选中即写进设置，启动时按这里挑；不选则启动前自动匹配。
+    /// 手动选的路径 / 还没扫到的路径也要占一行，否则当前值对不上任何一项，下拉显示空白。
+    /// </summary>
+    private void InitJavaCombo()
+    {
+        _javaBox.SelectionChanged += index =>
+        {
+            if (_javaSyncing || index < 0 || index >= _javaEntries.Count)
+                return;
+
+            SettingsService.SetJavaPath(_javaEntries[index].JavaPath);
+            SettingsService.Save();
+            RefreshEnvHint();
+        };
+    }
+
+    /// <summary>把检测到的 Java 同步进下拉框（扫描是异步的，每次通知都重填）。</summary>
+    private void RefreshEnvCard()
+    {
+        _javaSyncing = true;
+        _javaEntries.Clear();
+        _javaBox.Items.Clear();
+
+        foreach (var java in _vm.DetectedJavas)
+        {
+            _javaEntries.Add(java);
+            _javaBox.Items.Add(DescribeJava(java));
+        }
+
+        var current = MainWindowViewModel.MainModel.JavaPath;
+        if (!string.IsNullOrWhiteSpace(current)
+            && _javaEntries.All(j => !string.Equals(j.JavaPath, current, StringComparison.OrdinalIgnoreCase)))
+        {
+            var manual = new JavaEntry { JavaPath = current, JavaVersion = "（手动指定）", Is64bit = true };
+            _javaEntries.Add(manual);
+            _javaBox.Items.Add(DescribeJava(manual));
+        }
+
+        _javaBox.SelectedIndex = string.IsNullOrWhiteSpace(current)
+            ? -1
+            : _javaEntries.FindIndex(j => string.Equals(j.JavaPath, current, StringComparison.OrdinalIgnoreCase));
+
+        _javaSyncing = false;
+        RefreshEnvHint();
+    }
+
+    private void RefreshEnvHint()
+        => _envHint.Text = string.IsNullOrWhiteSpace(MainWindowViewModel.MainModel.JavaPath)
+            ? "未设置，启动时自动选择"
+            : "启动游戏时使用这个 Java";
+
+    /// <summary>「浏览」：手动指定一个 java 可执行文件。</summary>
+    private async void OnBrowseJavaClick()
+    {
+        var path = AppServices.FilePicker is { } picker
+            ? await picker.PickFileAsync("选择 java 可执行文件", "*")
+            : null;
+
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        SettingsService.SetJavaPath(path);
+        SettingsService.Save();
+        RefreshEnvCard();
+    }
+
+    //  ==================== Java 自动安装条 ====================
 
     private void OnCancelJavaSetup() => _vm.CancelJavaSetupCommand.Execute(null);
 
@@ -312,7 +436,7 @@ public sealed partial class LaunchPage : ShellPage
 
     private void OnOpenJavaDownload() => _vm.OpenJavaDownloadCommand.Execute(null);
 
-    //  ==================== 身份卡配色  ====================
+    //  ==================== 身份卡配色 ====================
 
     /// <summary>身份卡的圈与点：有账户才亮强调色，没账户退成一条灰线。</summary>
     private void PaintIdentity()
@@ -322,27 +446,5 @@ public sealed partial class LaunchPage : ShellPage
 
         _avatarRing.BorderBrush = has ? theme.Accent : theme.Hairline;
         _presenceDot.Background = has ? theme.Accent : theme.TextTertiary;
-    }
-
-    //  ==================== 每秒刷新  ====================
-
-    private void StartTicker()
-    {
-        StopTicker();
-        _ticker = new Timer(_ => Ui.Post(TickCards), null, 1000, 1000);
-    }
-
-    private void StopTicker()
-    {
-        try
-        {
-            _ticker?.Dispose();
-        }
-        catch (Exception)
-        {
-            // 计时器已释放
-        }
-
-        _ticker = null;
     }
 }
