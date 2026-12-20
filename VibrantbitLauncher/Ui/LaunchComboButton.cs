@@ -14,6 +14,18 @@ public sealed class LaunchComboButton : Element
     private const string CurrentGamePrefix = "当前游戏：";
     private const double SubFontSize = 11;
 
+    // 版式按「可见墨迹」算，不按图标框算：DrawStatic 把路径包围盒等比居中放进框里，
+    // 播放三角的包围盒是 11×14，放进 18×18 框里左右各空 1.93；箭头包围盒 12×6 放进 16×16 正好撑满宽。
+    // 之前直接拿框位置排、又漏加左内边距，导致三角几乎贴左边、箭头离右边空一大截。
+    private const double PlayBox = 18;
+    private const double PlayInkWidth = PlayBox * 11.0 / 14.0;
+    private const double PlayBoxInset = (PlayBox - PlayInkWidth) / 2;
+    private const double ChevronBox = 16;
+    private const double EdgePadding = 18;     // 胶囊左右两端到可见墨迹的留白（两边相等）
+    private const double IconTextGap = 10;     // 播放三角 → 文字
+    private const double DividerBefore = 14;   // 文字 → 竖线
+    private const double DividerAfter = 12;    // 竖线 → 下拉箭头
+
     private TextLayout? _layout;
     private string? _key;
     private TextLayout? _subLayout;
@@ -87,7 +99,11 @@ public sealed class LaunchComboButton : Element
 
     private double TextBlockWidth => Math.Max(Layout().Width, SubLayout().Width);
 
-    private double ContentWidth => 20 + 18 + 8 + TextBlockWidth + 14 + 1 + 14 + 16 + 16;
+    /// <summary>从播放三角左缘到箭头右缘的可见宽度（不含两端留白）。</summary>
+    private double InkContentWidth
+        => PlayInkWidth + IconTextGap + TextBlockWidth + DividerBefore + 1 + DividerAfter + ChevronBox;
+
+    private double ContentWidth => EdgePadding * 2 + InkContentWidth;
 
     protected override Size MeasureCore(Size available)
         => new(Math.Max(MinWidth, ContentWidth), 52);
@@ -193,13 +209,13 @@ public sealed class LaunchComboButton : Element
 
         var layout = Layout();
         var sub = SubLayout();
-        var contentWidth = ContentWidth;
-        var x = (width - contentWidth) / 2;
+        var x = (width - InkContentWidth) / 2;   // 可见内容的左边缘：两边留白因此相等
         var centerY = height / 2;
 
         var iconColor = HasVersions ? foreground : theme.TextDisabled;
-        Icon.DrawStatic(ctx, PlayPath, new Rect(Math.Round(x), Math.Round(centerY - 9), 18, 18), iconColor, 0);
-        x += 18 + 8;
+        Icon.DrawStatic(ctx, PlayPath,
+            new Rect(Math.Round(x - PlayBoxInset), Math.Round(centerY - PlayBox / 2), PlayBox, PlayBox), iconColor, 0);
+        x += PlayInkWidth + IconTextGap;
 
         // 主字 + 一行小字：整块垂直居中，左对齐
         const double subGap = 2;
@@ -210,11 +226,12 @@ public sealed class LaunchComboButton : Element
         x += TextBlockWidth;
 
         // 竖线 + 下拉箭头：窄窄一段，读起来是「一颗按钮，右边能展开」
-        x += 14;
+        x += DividerBefore;
         var divider = foreground.Fade(HasVersions ? 0.34 : 0.5);
         ctx.FillRoundRect(new Rect(Math.Round(x), Math.Round(centerY - 13), 1, 26), 0.5, divider);
-        x += 1 + 12;
+        x += 1 + DividerAfter;
 
-        Icon.DrawStatic(ctx, ChevronPath, new Rect(Math.Round(x), Math.Round(centerY - 8), 16, 16), foreground, 1.8);
+        Icon.DrawStatic(ctx, ChevronPath,
+            new Rect(Math.Round(x), Math.Round(centerY - ChevronBox / 2), ChevronBox, ChevronBox), foreground, 1.8);
     }
 }
