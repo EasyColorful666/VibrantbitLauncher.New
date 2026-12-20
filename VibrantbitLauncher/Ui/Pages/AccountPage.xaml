@@ -50,7 +50,7 @@
       </Grid>
 
       <!--  当前身份：大卡，放在轮播下方，一眼看清"现在用谁启动"  -->
-      <Border Classes="hero" Margin="0,24,0,0" Padding="20,18">
+      <Border Classes="hero" Margin="0,72,0,0" Padding="20,18">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />

@@ -36,8 +36,14 @@
     </Grid.ColumnDefinitions>
 
     <!--  ── 左上：当前身份 ──  -->
-    <Border x:Name="identityCard" Grid.Column="0" Classes="group" Padding="18,16">
+    <Border x:Name="identityCard" Grid.Column="0" Classes="group" Padding="18,16"
+            VerticalAlignment="Top">
       <Grid>
+        <!--  显式 Auto 行：Grid 默认行列是 *，不声明的话第二轮以有限高度测量时
+              会把卡片 DesiredSize 撑到和右侧实例卡一样高，VerticalAlignment="Top" 也就失效了  -->
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
