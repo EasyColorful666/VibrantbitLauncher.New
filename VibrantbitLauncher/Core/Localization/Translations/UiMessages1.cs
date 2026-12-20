@@ -196,6 +196,54 @@ internal static class UiMessages1
         d["32 位 Java 导致可用内存不足"] = "32-bit Java caps the available memory";
         d["玩家手动触发了调试崩溃"] = "The crash was triggered manually for debugging";
 
+        // ===== 崩溃分析 · 文本规则结论与证据 =====
+        d["缺少前置模组或版本不匹配"] = "Missing dependency or version mismatch";
+        d["文件损坏或下载不完整"] = "Corrupted or incomplete file";
+        d["模组与游戏或加载器版本不匹配"] = "Mod doesn't match the game or loader version";
+        d["JVM 本地崩溃或进程被系统终止"] = "JVM native crash or process terminated by the system";
+        d["退出代码 0x{0}"] = "Exit code 0x{0}";
+        d["退出代码 {0}"] = "Exit code {0}";
+        d["自动分析在崩溃堆栈 / 日志里匹配到了这个已知问题。"] =
+            "The automatic analysis matched this known issue in the crash stack or log.";
+        d["日志里出现了内存分配失败的异常。通常是最大内存设得太小、本机内存紧张，或分配时被其它程序占满；可以在下面的「一键修复」里直接调大最大内存。"] =
+            "The log shows a memory allocation failure. The maximum heap is often set too low, the machine is low on memory, or other apps take it up; use Fix all below to raise the maximum memory.";
+        d["检测到类文件版本 {0}（由 Java {1} 编译），说明当前启动用的 Java 版本太低或与模组不匹配。可以用下面的「一键修复」切到合适的 Java {2}。"] =
+            "Class file version {0} (compiled by Java {1}) was found, so the Java used to launch is too old or doesn't match the mods. Use Fix all below to switch to a matching Java {2}.";
+        d["Java 版本与模组 / 游戏不匹配（类文件版本错误）。可以用下面的「一键修复」自动切换到匹配的 Java。"] =
+            "Java doesn't match the mods or game (class file version error). Use Fix all below to switch to a matching Java automatically.";
+        d["整合包 / 模组要求的这些前置没有安装或版本不对：{0}。补装对应前置（或升级到要求的版本）后重试。"] =
+            "These dependencies required by the modpack or mods are missing or have the wrong version: {0}. Install them (or update to the required version) and try again.";
+        d["日志显示同一个模组装了多份或在重复注册：{0}。保留一份、把多余的副本移出 mods 目录即可。"] =
+            "The log shows the same mod installed more than once or registered twice: {0}. Keep one copy and move the extra copies out of the mods folder.";
+        d["日志显示同一个模组装了多份。加载器不允许两份同名模组，把多余的副本移出 mods 目录即可。"] =
+            "The log shows the same mod installed more than once. The loader can't load two copies of one mod — move the extra copies out of the mods folder.";
+        d["模组 {0} 的 Mixin 注入失败：通常是它和同功能模组冲突（两个都修改了同一处逻辑），或与当前游戏 / 加载器版本不兼容。可以先参考下面的可疑模组逐个禁用排查。"] =
+            "Mod {0} failed to inject its Mixin: usually it conflicts with another mod doing the same thing (both patch the same code), or it doesn't match this game / loader version. Try disabling the suspect mods below one by one.";
+        d["某个模组的 Mixin 注入失败：通常是它和同功能模组冲突，或与当前游戏 / 加载器版本不兼容。可以先参考下面的可疑模组逐个禁用排查。"] =
+            "A mod failed to inject its Mixin: usually it conflicts with another mod doing the same thing, or it doesn't match this game / loader version. Try disabling the suspect mods below one by one.";
+        d["读到损坏的文件：{0}。通常是下载不完整或写入时被中断，重新下载这个文件即可。"] =
+            "Found a corrupted file: {0}. Usually the download was incomplete or interrupted — download that file again.";
+        d["读到损坏的 jar / zip 文件。通常是下载不完整或写入时被中断，重新下载对应的模组或本体即可。"] =
+            "Found a corrupted jar / zip file. Usually the download was incomplete or interrupted — download the mod or game again.";
+        d["日志里有 OpenGL / 显卡初始化失败的记录。常见于显卡驱动过旧（核显也要更新）、用了远程桌面 / 虚拟机，或光影 / 高清资源包超出显卡能力。"] =
+            "The log shows an OpenGL / graphics initialisation failure. Common causes: an outdated graphics driver (integrated graphics included), a remote desktop / VM, or shaders / HD resource packs beyond what the GPU can handle.";
+        d["日志里出现找不到类 / 方法的异常：{0}。通常是某个模组与当前游戏版本或加载器版本不匹配，检查对应模组是否支持这个版本。"] =
+            "The log has a class / method not found error: {0}. Usually a mod doesn't match this game or loader version — check whether that mod supports it.";
+        d["日志里出现找不到类 / 方法的异常。通常是某个模组与当前游戏 / 加载器版本不匹配，检查可疑模组是否支持当前版本。"] =
+            "The log has a class / method not found error. Usually a mod doesn't match this game or loader version — check whether the suspect mods support it.";
+        d["模组 {0} 在加载或初始化阶段报错。可以对照下面的可疑模组逐个禁用排查，必要时升级或移除它。"] =
+            "Mod {0} failed while loading or initialising. Try disabling the suspect mods below one by one and update or remove it if needed.";
+        d["某个模组在加载或初始化阶段报错。请对照下面的可疑模组逐个排查，必要时升级或移除它。"] =
+            "A mod failed while loading or initialising. Check the suspect mods below one by one and update or remove it if needed.";
+        d["进程以 0xC0000005（访问冲突）退出：JVM 访问了非法内存。常见于显卡驱动、输入法 / 覆盖层注入，或 LWJGL / 模组原生库不兼容。"] =
+            "The process exited with 0xC0000005 (access violation): the JVM touched invalid memory. Usually caused by the graphics driver, IME / overlay injection, or an incompatible LWJGL / mod native library.";
+        d["JVM 报告了本地崩溃（访问冲突 / 栈溢出等），或进程被系统直接结束。常见于显卡驱动、输入法 / 覆盖层注入，或本地库不兼容。"] =
+            "The JVM reported a native crash (access violation / stack overflow, etc.) or the process was killed by the system. Usually caused by the graphics driver, IME / overlay injection, or an incompatible native library.";
+        d["日志里没有出现已知的报错特征。可以打开崩溃报告，搜索 «Caused by» 看第一处真正的异常。"] =
+            "The log has no known error signature. Open the crash report and search for «Caused by» to find the first real exception.";
+        d["加载器报告模组依赖不满足。请对照日志里缺失的前置 ID，补装要求的版本；若是已有模组版本不对，升级到与该游戏 / 加载器版本对应的版本。"] =
+            "The loader reports an unmet mod dependency. Install the missing dependency IDs from the log at the required versions; if an installed mod has the wrong version, update it to match this game / loader.";
+
         // ===== 崩溃分析 · 修复动作 =====
         d["内存不足"] = "Out of memory";
         d["32 位 Java"] = "32-bit Java";

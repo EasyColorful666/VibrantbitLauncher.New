@@ -75,6 +75,9 @@ internal static class UiTools
         d["没有检测到可以自动修复的问题。请参考上面的原因，或打开崩溃报告进一步排查。"] =
             "Nothing fixable was detected. Check the causes above, or open the crash report to dig further.";
         d["打开崩溃报告目录"] = "Open crash report folder";
+        d["实例：{0} · 退出代码 {1}"] = "Instance: {0} · exit code {1}";
+        d["部分修复未能完成：成功 {0} 项，{1} 项需要手动处理。"] =
+            "Some fixes couldn't be applied: {0} succeeded, {1} need manual work.";
 
         // ===== 联机模块安装 =====
         d["安装联机模块"] = "Install multiplayer module";

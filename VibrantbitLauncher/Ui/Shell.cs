@@ -393,6 +393,12 @@ public sealed class Shell
                 continue;
             }
 
+            if (rawKey == "crash")
+            {
+                RenderCrashPanelSample(dir, width, height);
+                continue;
+            }
+
             // 下载中心可以指定分类：downloadHub@2 就是「整合包」那一档。
             // 不带这个的话，从启动页点进整合包这条路径永远拍不到 —— 而它恰恰是
             // 「跳错页 / 脱了壳」最容易出问题的地方。
@@ -485,6 +491,80 @@ public sealed class Shell
         data.SaveTo(file);
 
         Console.Error.WriteLine($"[png] live → {path}（{width}×{height}）");
+    }
+
+    /// <summary>
+    /// 崩溃分析浮层的样张：用一份固定的分析结果把 <see cref="CrashAnalysisPanel"/> 铺在启动页上拍下来，
+    /// 检查原因 / 证据 / 可疑模组 / 修复卡片的排版。只在 <c>VBL_PAGES=crash</c> 时跑。
+    /// </summary>
+    private void RenderCrashPanelSample(string dir, int width, int height)
+    {
+        ShowPage("launch");
+
+        var sample = new CrashAnalysisResult
+        {
+            Findings = new[]
+            {
+                new CrashFinding
+                {
+                    Title = CrashRepairService.Describe(MinecraftLaunch.Base.Enums.CrashReasons.InsufficientMemory),
+                    Detail = "日志里出现了内存分配失败的异常。通常是最大内存设得太小、本机内存紧张，或分配时被其它程序占满。",
+                    Evidence = "java.lang.OutOfMemoryError: Java heap space",
+                },
+                new CrashFinding
+                {
+                    Title = "缺少前置模组或版本不匹配",
+                    Detail = "整合包 / 模组要求的这些前置没有安装或版本不对：cloth-config（被 betterf3 需要）。",
+                    Evidence = "cloth-config（被 betterf3 需要）",
+                },
+            },
+            SuspiciousMods = new[] { "example-mod-1.0", "broken_mod" },
+            Reasons = new[] { MinecraftLaunch.Base.Enums.CrashReasons.InsufficientMemory },
+            CrashReportFolder = Path.Combine(Path.GetTempPath(), "vbl-crash-test", "mc", "crash-reports"),
+            Summary = "最可能的原因：内存不足",
+        };
+
+        var popup = new Popup
+        {
+            Child = CrashAnalysisPanel.Build(sample, null, "1.20.1", 1, () => { }),
+            Placement = Placement.Center,
+            Scrim = Theme.Current.Scrim,
+            LightDismiss = false,
+            CornerRadius = 14,
+            EdgePadding = 32,
+        };
+        // 离屏路径不跑 Application.Paint，浮层要自己量排并画在页面之上（真机上由 ShowPopup 代劳）。
+        popup.Measure(new Size(width, height));
+        popup.Arrange(new Rect(0, 0, width, height));
+
+        for (var pass = 0; pass < 3; pass++)
+        {
+            Root.Measure(new Size(width, height));
+            Root.Arrange(new Rect(0, 0, width, height));
+            Root.Tick(0.016);
+        }
+
+        Root.Measure(new Size(width, height));
+        Root.Arrange(new Rect(0, 0, width, height));
+        popup.Arrange(new Rect(0, 0, width, height));
+
+        using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        if (surface is null)
+            return;
+
+        var canvas = surface.Canvas;
+        canvas.Clear(SKColors.White);
+        var rc = new RenderContext(canvas, 1) { Surface = surface };
+        Root.Render(rc);
+        popup.Render(rc);
+
+        using var image = surface.Snapshot();
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        var path = Path.Combine(dir, "crash.png");
+        using var file = File.Create(path);
+        data.SaveTo(file);
+
+        Console.Error.WriteLine($"[png] crash → {path}（{width}×{height}）");
     }
 
     /// <summary>
@@ -2138,10 +2218,52 @@ public sealed class Shell
     }
 
     /// <summary>
-    /// 崩溃分析：自绘版的崩溃页还没搬过来，这里先给出「去哪儿看」的确定指引，
-    /// 比一个点了没反应的按钮有用。
+    /// 崩溃分析：后台汇总「LogAnalyzer + 崩溃报告 + latest.log」得出结论与证据，
+    /// 再弹出 <see cref="CrashAnalysisPanel"/> 浮层（原因、可疑模组、一键修复）。
+    /// 分析本身不占 UI 线程，失败时退回旧版的「打开报告目录」指引。
     /// </summary>
-    public void ShowCrashAnalysis(MinecraftLaunch.Base.Models.Game.MinecraftEntry entry)
+    public void ShowCrashAnalysis(MinecraftLaunch.Base.Models.Game.MinecraftEntry entry, int exitCode = -1)
+    {
+        _ = Task.Run(() =>
+        {
+            CrashAnalysisResult result;
+            try
+            {
+                result = CrashLogAnalyzer.Analyze(entry, entry.Id, exitCode);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Error(ex, "崩溃日志分析失败：{Id}", entry.Id);
+                Ui.Post(() => ShowCrashAnalysisFallback(entry));
+                return;
+            }
+
+            Ui.Post(() =>
+            {
+                Popup? popup = null;
+                var card = CrashAnalysisPanel.Build(result, entry, entry.Id, exitCode, () =>
+                {
+                    if (popup is not null)
+                        Application.Current?.ClosePopup(popup);
+                });
+
+                popup = new Popup
+                {
+                    Child = card,
+                    Placement = Placement.Center,
+                    Scrim = Theme.Current.Scrim,
+                    LightDismiss = false,
+                    CornerRadius = 14,
+                    EdgePadding = 32,
+                };
+
+                Application.Current?.ShowPopup(popup);
+            });
+        });
+    }
+
+    /// <summary>分析器本身出错时的退路：仍然告诉玩家去哪儿看报告。</summary>
+    private void ShowCrashAnalysisFallback(MinecraftLaunch.Base.Models.Game.MinecraftEntry entry)
     {
         var folder = Path.Combine(SettingsService.ResolveMinecraftFolder(), "versions", entry.Id, "crash-reports");
 

@@ -140,7 +140,11 @@ public static class CrashRepairService
 
         if (javaIssue)
         {
-            var wanted = SuggestedJavaMajor(instanceId, signals);
+            // 报告里写了类文件版本时以它为准：例如「class file version 65」就是模组需要 Java 21，
+            // 比按游戏版本猜的 17 更准。
+            var wanted = TryJavaMajorFromReport(crashReportText);
+            if (wanted <= 0)
+                wanted = SuggestedJavaMajor(instanceId, signals);
             actions.Add(BuildJavaRepair(signals, wanted));
         }
 
@@ -183,6 +187,19 @@ public static class CrashRepairService
             });
         }
 
+        if (signals.Contains(CrashReasons.ModLoaderError))
+        {
+            actions.Add(new RepairAction
+            {
+                Kind = RepairKind.Guidance,
+                Title = "缺少前置模组或版本不匹配",
+                Detail = "加载器报告模组依赖不满足。请对照日志里缺失的前置 ID，补装要求的版本；"
+                         + "若是已有模组版本不对，升级到与该游戏 / 加载器版本对应的版本。",
+                ActionLabel = "需要手动处理",
+                CanExecute = false,
+            });
+        }
+
         if (signals.Contains(CrashReasons.OptiFineIncompatibleWithForge))
         {
             actions.Add(new RepairAction
@@ -204,7 +221,7 @@ public static class CrashRepairService
             Detail = "日志分析只能覆盖常见原因。若上面的建议都没解决，请把崩溃报告发给整合包作者。",
             ActionLabel = "打开崩溃报告目录",
             CanExecute = true,
-            Execute = _ => Task.FromResult(OpenCrashFolder()),
+            Execute = _ => Task.FromResult(OpenCrashFolder(instanceId)),
         });
 
         return actions;
@@ -376,6 +393,18 @@ public static class CrashRepairService
                 return RepairOutcome.Ok($"已切换到这个 Java：{match.JavaPath}（{match.JavaVersion}）");
             },
         };
+    }
+
+    /// <summary>从崩溃报告里读「class file version N」并换算成需要的 Java 主版本；没有则返回 0。</summary>
+    private static int TryJavaMajorFromReport(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return 0;
+
+        var m = Regex.Match(text, @"class file version (\d+)", RegexOptions.IgnoreCase);
+        return m.Success && int.TryParse(m.Groups[1].Value, out var classVersion)
+            ? CrashLogAnalyzer.JavaMajorFromClassVersion(classVersion)
+            : 0;
     }
 
     private static int MajorOf(string? version)
@@ -594,11 +623,16 @@ public static class CrashRepairService
 
     // ==================== 目录 ====================
 
-    private static RepairOutcome OpenCrashFolder()
+    private static RepairOutcome OpenCrashFolder(string instanceId)
     {
         try
         {
-            var folder = Path.Combine(GameInstanceHelper.GetMinecraftFolder(), "crash-reports");
+            // 版本隔离时报告在 versions/<id>/crash-reports，不隔离才落在根目录。
+            var folder = string.IsNullOrWhiteSpace(instanceId)
+                ? string.Empty
+                : GameInstanceHelper.ResolveInstanceFolder(instanceId, "crash-reports");
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+                folder = Path.Combine(GameInstanceHelper.GetMinecraftFolder(), "crash-reports");
             if (!Directory.Exists(folder))
                 return RepairOutcome.Fail("崩溃报告目录不存在：" + folder);
 

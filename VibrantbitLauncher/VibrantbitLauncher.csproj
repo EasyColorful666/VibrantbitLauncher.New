@@ -11,7 +11,7 @@
     <AssemblyName>VibrantbitLauncher</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
-    <Version>1.0.17.11</Version>
+    <Version>1.0.17.12</Version>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <Copyright>Copyright (C) 2026 EasyColorful666</Copyright>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
@@ -37,7 +37,8 @@
           dotnet publish ... -p:CurseForgeApiKey=${{ secrets.CURSEFORGE_API_KEY }}
       鏈湴鏋勫缓鍚岀悊锛屽懡浠よ鍔?-p:CurseForgeApiKey=xxx 鍗冲彲锛涗笉浼犲氨鏄┖锛孋urseForge 鐩稿叧鍔熻兘
       浼氭槑纭彁绀恒€岃繖涓増鏈病鏈夊唴缃瘑閽ャ€嶏紝Modrinth 涓嶅彈褰卞搷銆?    -->
-    <CurseForgeApiKey Condition="'$(CurseForgeApiKey)' == ''"></CurseForgeApiKey>
+    <!-- 本地构建回退：环境变量 VBL_CF_KEY 自动作为密钥来源（CI 用 -p:CurseForgeApiKey 覆盖） -->
+    <CurseForgeApiKey Condition="'$(CurseForgeApiKey)' == ''">$(VBL_CF_KEY)</CurseForgeApiKey>
 
     <!-- 鍙戝竷鍖呴噷涓嶅甫璋冭瘯绗﹀彿 / XML 鏂囨。銆?-->
     <DebugType>none</DebugType>

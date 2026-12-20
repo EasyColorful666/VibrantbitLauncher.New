@@ -440,7 +440,12 @@ namespace VibrantbitLauncher.ViewModels.Pages
         {
             IsLoaded = false;
             LoadCommand = new RelayCommand(Load);
-            RefreshCommand = new RelayCommand(Refresh);
+            RefreshCommand = new RelayCommand(() =>
+            {
+                // 手动刷新按「重新检测」对待：丢掉 Java 扫描缓存，装完新 JDK 不用重启启动器。
+                JavaHelper.InvalidateScanCache();
+                Refresh();
+            });
 
             SelectRecentCommand = new RelayCommand<string>(id =>
             {
@@ -782,6 +787,40 @@ namespace VibrantbitLauncher.ViewModels.Pages
         }
 
         private int refreshing;
+        private int javaScanning;
+
+        /// <summary>
+        /// 后台扫一遍 Java 并刷新快捷设置的下拉框。
+        ///
+        /// <para>
+        /// <see cref="RebuildJavaListsAsync"/> 以前只被 <see cref="LoadAsync"/>（没有任何调用方）、
+        /// 设置页和「启动游戏」触发 —— 启动器每次打开后启动页的 Java 列表都是空的，
+        /// 表现就是「每次启动都不检测 Java」。这里在页面显示 / 刷新时随手拉起一次，
+        /// 命中 <see cref="JavaHelper"/> 的进程内缓存时几乎零耗时，已有扫描在跑则直接忽略。
+        /// </para>
+        /// </summary>
+        private void StartJavaScan()
+        {
+            if (Interlocked.CompareExchange(ref javaScanning, 1, 0) != 0)
+                return;
+
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await RebuildJavaListsAsync().ConfigureAwait(false);
+                    PublishJavaLists();
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Debug(ex, "后台扫描 Java 失败");
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref javaScanning, 0);
+                }
+            });
+        }
 
         private void Refresh()
         {
@@ -793,6 +832,9 @@ namespace VibrantbitLauncher.ViewModels.Pages
             // 扫描期间置位，页面据此显示「正在扫描」而不是「还没有可用的游戏版本」。
             // 已在跑时上面就 return 了，所以这里可以放心地把标志拉起来。
             IsRefreshing = true;
+
+            // Java 列表与本地版本并行扫：两者互不依赖，Java 在后台线程探测。
+            StartJavaScan();
 
             Task.Run(async () =>
             {
@@ -1147,7 +1189,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
                             ShowError($"Minecraft 异常退出（代码 {exitCode}）");
                             try
                             {
-                                AppServices.Shell?.ShowCrashAnalysis(selectedMinecraftEntry);
+                                AppServices.Shell?.ShowCrashAnalysis(selectedMinecraftEntry, exitCode);
                             }
                             catch (Exception ex)
                             {
