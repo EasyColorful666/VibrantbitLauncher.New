@@ -1279,7 +1279,11 @@ public sealed class Shell
         {
             using var stream = EmbeddedAssets.Open("/Assets/icon.ico");
             if (stream is null)
+            {
+                // 以前这里静默返回，开发构建没把 icon.ico 带进资源时托盘直接没了、日志里还查不出原因
+                Serilog.Log.Warning("托盘图标资源找不到（Assets/icon.ico），本次不挂系统托盘");
                 return;
+            }
 
             using var buffer = new MemoryStream();
             stream.CopyTo(buffer);
