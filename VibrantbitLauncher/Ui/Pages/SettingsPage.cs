@@ -165,12 +165,16 @@ public sealed class SettingsPage : ShellPage
     {
         var settings = SettingsService.Current;
 
-        // 自定义布局改成独立页面：这里只留一个入口按钮，摆卡片都在那一页里拖
+        // 自定义布局：不跳独立页面，回启动页盖一层遮层罩，在罩里拖卡片、右下角保存/退出
         var layout = new SectionDef { Caption = "启动页布局" };
 
-        layout.Rows.Add(new RowDef("自定义布局", "打开布局页面：从底栏把卡片拖进画布，拖动卡片调整位置，摆好自动保存",
-            () => Btn("打开布局页面", () => AppServices.Shell?.ShowPage("layout"), ButtonKind.Primary),
-            "自定义 布局 启动页 卡片 拖拽 拖放 时钟 便签 位置"));
+        layout.Rows.Add(new RowDef("自定义布局", "在启动页上盖一层遮层罩来编辑：从底栏把卡片拖进画布、按住卡片拖动换位置，点右下角保存生效",
+            () => Btn("进入布局模式", () =>
+            {
+                LaunchPage.RequestLayoutMode();
+                AppServices.Shell?.ShowPage("launch");
+            }, ButtonKind.Primary),
+            "自定义 布局 布局模式 启动页 卡片 拖拽 拖放 遮层罩 时钟 便签 位置"));
 
         var window = new SectionDef { Caption = "窗口与更新" };
 

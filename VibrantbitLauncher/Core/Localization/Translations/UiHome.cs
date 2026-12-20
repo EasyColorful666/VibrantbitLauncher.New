@@ -90,9 +90,10 @@ internal static class UiHome
         // ===== 启动按钮小字 =====
         d["当前游戏："] = "Current game: ";
 
-        // ===== 布局页（拖拽画布） =====
-        d["把底栏的卡片拖进画布；画布里的卡片直接按住拖动换位置，右上角 × 移除"] =
-            "Drag cards from the bar below into the canvas; drag a card on the canvas to move it, × removes it";
+        // ===== 布局模式（启动页遮层罩） =====
+        d["布局模式"] = "Layout mode";
+        d["把底栏的控件拖进画布，按住卡片拖动换位置；退出不会保存本次改动"] =
+            "Drag cards from the bar below into the canvas and drag a card to move it; Exit discards your changes";
         d["清空画布"] = "Clear canvas";
         d["画布还是空的，把底栏的卡片拖进来"] =
             "The canvas is empty — drag a card here from the bar below";
@@ -100,10 +101,13 @@ internal static class UiHome
         d["拖进画布添加；点一下也能直接放进空位"] =
             "Drag into the canvas to add; a click also drops it in a free spot";
         d["移除这张卡片"] = "Remove this card";
+        d["退出"] = "Exit";
+        d["保存"] = "Save";
+        d["布局已保存"] = "Layout saved";
         d["启动页布局"] = "Launch page layout";
-        d["打开布局页面"] = "Open layout page";
-        d["打开布局页面：从底栏把卡片拖进画布，拖动卡片调整位置，摆好自动保存"] =
-            "Open the layout page: drag cards from the bottom bar into the canvas, move them around; changes are saved automatically";
+        d["进入布局模式"] = "Enter layout mode";
+        d["在启动页上盖一层遮层罩来编辑：从底栏把卡片拖进画布、按住卡片拖动换位置，点右下角保存生效"] =
+            "Edits happen under a mask over the launch page: drag cards from the bottom bar into the canvas, drag a card to move it, and hit Save at the bottom right to apply";
 
         // ===== 设置 · 自定义布局 =====
         d["自定义布局"] = "Custom layout";

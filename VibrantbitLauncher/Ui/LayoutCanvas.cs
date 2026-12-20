@@ -3,12 +3,12 @@ using VibrantbitLauncher.Services;
 namespace VibrantbitLauncher;
 
 /// <summary>
-/// 启动页中间的自定义卡片画布（「自定义布局」页里同一个控件就是拖拽画布）。
+/// 启动页自定义卡片画布（布局模式的遮层罩里也复用同一个控件做拖拽画布）。
 ///
 /// <para>
 /// 子元素不按顺序自动换行，而是按登记的位置摆放：横向存占比（0..1，0 贴左 / 1 贴右），
 /// 纵向存像素（0..424，整块画布固定高 3 行）。占比让窗口变宽变窄时卡片总在可视区域内，
-/// 启动页和布局页用同一套算式，两边看到的排列完全一致。
+/// 启动页和布局模式用同一套算式，两边看到的排列完全一致。
 /// </para>
 /// </summary>
 public sealed class LayoutCanvas : Panel
@@ -16,6 +16,28 @@ public sealed class LayoutCanvas : Panel
     private readonly Dictionary<Element, (double RatioX, double Y)> _slots = new();
 
     public int ItemCount => _slots.Count;
+
+    /// <summary>命中测试倒序问子元素：绘制靠后的（BringToFront 拖到上层的）卡片要先被点到。</summary>
+    public override Element? HitTest(Point point)
+    {
+        if (!IsVisible || !IsEnabled || Opacity <= 0 || HitTestMode == HitTestMode.None)
+            return null;
+
+        if (!Bounds.Contains(point))
+            return null;
+
+        var local = new Point(point.X - Bounds.X, point.Y - Bounds.Y);
+        for (var i = Children.Count - 1; i >= 0; i--)
+        {
+            var child = Children[i];
+            child.Parent ??= this;
+            var hit = child.HitTest(local);
+            if (hit is not null)
+                return hit;
+        }
+
+        return this;
+    }
 
     /// <summary>清空画布（连同登记的位置一起清，避免重建后旧槽位残留）。</summary>
     public void ClearAll()

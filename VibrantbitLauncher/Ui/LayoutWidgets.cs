@@ -3,8 +3,8 @@ using VibrantbitLauncher.Services;
 namespace VibrantbitLauncher.Pages;
 
 /// <summary>
-/// 布局页画布里的一张卡片：静态预览（不跑真实交互），按住可以拖动，
-/// 右上角 × 移除。拖完松手把新坐标写回 <see cref="RatioX"/> / <see cref="Y"/> 并触发保存。
+/// 布局模式画布里的一张卡片：静态预览（不跑真实交互），按住可以拖动，
+/// 右上角 × 移除。拖完松手把新坐标写回 <see cref="RatioX"/> / <see cref="Y"/> 并更新画布槽位。
 /// </summary>
 public sealed class LayoutCard : Border
 {
@@ -87,7 +87,7 @@ public sealed class LayoutCard : Border
     /// <summary>纵向像素（0..424）。</summary>
     public double Y { get; set; }
 
-    /// <summary>松手提交新位置后触发（页面负责保存）。</summary>
+    /// <summary>松手提交新位置后触发。</summary>
     public event Action<LayoutCard>? DragCompleted;
 
     /// <summary>点了右上角 ×。</summary>
@@ -146,14 +146,15 @@ public sealed class LayoutCard : Border
         RatioX = maxX > 0.5 ? Math.Min(1, finalX / maxX) : 0;
         Y = finalY;
 
-        _canvas.InvalidateArrange();
+        // 槽位必须一起更新：ArrangeCore 按槽位摆卡片，只改自己的属性会被旧槽位拉回原位
+        _canvas.SetSlot(this, RatioX, Y);
         InvalidateRender();
         DragCompleted?.Invoke(this);
     }
 }
 
 /// <summary>
-/// 布局页底栏的一颗预设控件：正常时点一下直接放进空位，按住拖进画布；
+/// 布局模式底栏的一颗预设控件：正常时点一下直接放进空位，按住拖进画布；
 /// 已经摆进画布后置灰、不再响应（想换位置去画布里拖那张卡）。
 /// </summary>
 public sealed class PaletteChip : Element

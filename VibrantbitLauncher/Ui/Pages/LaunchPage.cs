@@ -41,7 +41,7 @@ public sealed partial class LaunchPage : ShellPage
         _presenceDot = Find<Border>("presenceDot");
         _customScroll = Find<ScrollViewer>("customScroll");
 
-        // 自定义卡片画布：和「自定义布局」页共用 LayoutCanvas + 同一份坐标
+        // 自定义卡片画布：布局模式的遮层罩里复用同一个 LayoutCanvas + 同一份坐标
         _customCanvas = new LayoutCanvas();
         _customScroll.Child = _customCanvas;
 
@@ -59,6 +59,7 @@ public sealed partial class LaunchPage : ShellPage
         if (AppServices.GameSession is { } sessions)
             sessions.Changed += OnSessionChanged;
 
+        InitLayoutLayer();
         BuildCustomCards();
     }
 
@@ -69,10 +70,20 @@ public sealed partial class LaunchPage : ShellPage
         PaintIdentity();
         RefreshDynamicCards();
         StartTicker();
+
+        // 从设置页进来：显示后直接打开布局模式的遮层罩
+        if (_enterLayoutOnNextShow)
+        {
+            _enterLayoutOnNextShow = false;
+            EnterLayoutMode();
+        }
     }
 
     public override void OnHidden()
     {
+        // 离开页面先收起遮层罩（不保存罩里没提交的改动）
+        ExitLayoutMode(save: false);
+
         // 页面每次切换都会重建，事件必须在这里摘掉，否则旧页面会被 VM 一直牵着。
         _vm.MinecraftVersions.CollectionChanged -= OnVersionListChanged;
         _vm.RecentInstances.CollectionChanged -= OnRecentListChanged;

@@ -1,5 +1,6 @@
-<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      Classes="page">
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <Grid Classes="page">
 
   <!--
       ============================================================================
@@ -135,5 +136,77 @@
     <Button Classes="subtle" Text="版本设置" Click="OnVersionSettingsClick" />
     <Button Classes="subtle" Text="工具箱" Click="OnToolsClick" />
     <Button Classes="subtle" Text="配装码" Click="OnLoadoutCodeClick" />
+    <Button Classes="subtle" Text="自定义布局" Click="OnCustomLayoutClick" />
   </StackPanel>
+
+  </Grid>
+
+  <!--  ==================== 布局模式遮层罩  ====================
+        不是单独页面：点「自定义布局」后盖在整页上的罩子（底色由代码按主题填），
+        罩里复用同一套画布与卡片编辑，右下角「退出」「保存」。
+        必须放在内容网格外面当兄弟：放进 4 行网格里当跨行子元素会撑大星号行，画布把底栏挤出窗口。  -->
+  <Border x:Name="layoutLayer" IsVisible="False" ClipToBounds="True">
+    <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <!--  顶部：标题 + 说明 + 恢复推荐 / 清空画布  -->
+      <Border Grid.Row="0" Classes="group" Padding="16,12">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+
+          <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <TextBlock Classes="eyebrow" Text="布局模式" VerticalAlignment="Center" />
+            <TextBlock Classes="caption" Text="把底栏的控件拖进画布，按住卡片拖动换位置；退出不会保存本次改动"
+                       VerticalAlignment="Center" />
+          </StackPanel>
+
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Button Classes="subtle" Text="恢复推荐" Click="OnLayoutRestoreRecommended" />
+            <Button Classes="subtle" Text="清空画布" Click="OnLayoutClearCanvas" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!--  画布：ScrollViewer 的 Child 由代码设成布局画布  -->
+      <Border Grid.Row="1" Margin="0,12,0,0" Classes="sunken" Padding="0" ClipToBounds="True">
+        <Grid>
+          <ScrollViewer x:Name="layoutScroll" ShowScrollBar="True" />
+          <TextBlock x:Name="layoutEmptyHint" Classes="tertiary"
+                     Text="画布还是空的，把底栏的卡片拖进来"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <!--  底部：左边可拖拽的控件栏，右边遮层罩右下角的「退出」「保存」  -->
+      <Grid Grid.Row="2" Margin="0,12,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <Border Grid.Column="0" Classes="group" Padding="16,12,16,14">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Classes="eyebrow" Text="可用控件" VerticalAlignment="Center" />
+              <TextBlock Classes="caption" Text="拖进画布添加；点一下也能直接放进空位" VerticalAlignment="Center" />
+            </StackPanel>
+            <WrapPanel x:Name="layoutPaletteHost" Orientation="Horizontal" HorizontalSpacing="8" VerticalSpacing="8" />
+          </StackPanel>
+        </Border>
+
+        <StackPanel Grid.Column="1" Margin="14,0,0,0" Orientation="Horizontal" Spacing="8"
+                    VerticalAlignment="Bottom">
+          <Button Classes="subtle" Text="退出" Click="OnLayoutExitClick" />
+          <Button Classes="primary" Text="保存" Click="OnLayoutSaveClick" />
+        </StackPanel>
+      </Grid>
+    </Grid>
+  </Border>
 </Grid>
