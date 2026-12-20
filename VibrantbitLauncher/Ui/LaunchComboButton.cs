@@ -3,16 +3,22 @@ using SkiaSharp;
 namespace VibrantbitLauncher;
 
 /// <summary>
-/// 启动页的主按钮：「▶ 启动游戏 | ⌃」—— 一整颗强调色按钮，右侧用细竖线隔出一段下拉箭头。
+/// 启动页的主按钮：「▶ 启动游戏 / 当前游戏：xxx | ⌃」—— 一整颗强调色按钮，
+/// 主字下方压一行当前游戏的小字，右侧用细竖线隔出一段下拉箭头。
 /// 点任意位置都会在按钮上方展开版本列表（由页面负责弹层），外观与原来的「启动游戏」主按钮同源。
 /// </summary>
 public sealed class LaunchComboButton : Element
 {
     private const string PlayPath = "M8 5 L19 12 L8 19 Z";
     private const string ChevronPath = "M6 14.5 L12 8.5 L18 14.5";
+    private const string CurrentGamePrefix = "当前游戏：";
+    private const double SubFontSize = 11;
 
     private TextLayout? _layout;
     private string? _key;
+    private TextLayout? _subLayout;
+    private string? _subKey;
+    private string _currentGame = string.Empty;
     private double _hover;
     private double _press;
     private bool _hovered;
@@ -36,6 +42,22 @@ public sealed class LaunchComboButton : Element
     /// <summary>没有可用版本时置灰：不再弹出列表，也点不动。</summary>
     public bool HasVersions { get; set; } = true;
 
+    /// <summary>「当前游戏」后面的实例名；空着显示一条短横线。</summary>
+    public string CurrentGame
+    {
+        get => _currentGame;
+        set
+        {
+            value ??= string.Empty;
+            if (_currentGame == value)
+                return;
+
+            _currentGame = value;
+            InvalidateMeasure();
+            InvalidateRender();
+        }
+    }
+
     public event Action? Click;
 
     private TextLayout Layout()
@@ -50,7 +72,22 @@ public sealed class LaunchComboButton : Element
         return _layout;
     }
 
-    private double ContentWidth => 20 + 18 + 8 + Layout().Width + 14 + 1 + 14 + 16 + 16;
+    private TextLayout SubLayout()
+    {
+        var text = TextTranslate.Apply(CurrentGamePrefix)
+                   + (string.IsNullOrEmpty(_currentGame) ? "—" : _currentGame);
+        var key = $"{text}\u0001{SubFontSize}";
+        if (_subLayout is not null && _subKey == key)
+            return _subLayout;
+
+        _subLayout = TextLayout.Build(text, SubFontSize, false, 0, TextWrap.NoWrap);
+        _subKey = key;
+        return _subLayout;
+    }
+
+    private double TextBlockWidth => Math.Max(Layout().Width, SubLayout().Width);
+
+    private double ContentWidth => 20 + 18 + 8 + TextBlockWidth + 14 + 1 + 14 + 16 + 16;
 
     protected override Size MeasureCore(Size available)
         => new(Math.Max(MinWidth, ContentWidth), 52);
@@ -155,6 +192,7 @@ public sealed class LaunchComboButton : Element
         ctx.FillRoundRect(rect, radius, fill);
 
         var layout = Layout();
+        var sub = SubLayout();
         var contentWidth = ContentWidth;
         var x = (width - contentWidth) / 2;
         var centerY = height / 2;
@@ -163,8 +201,13 @@ public sealed class LaunchComboButton : Element
         Icon.DrawStatic(ctx, PlayPath, new Rect(Math.Round(x), Math.Round(centerY - 9), 18, 18), iconColor, 0);
         x += 18 + 8;
 
-        layout.Draw(ctx, Math.Round(x), Math.Round(centerY - layout.Height / 2), foreground);
-        x += layout.Width;
+        // 主字 + 一行小字：整块垂直居中，左对齐
+        const double subGap = 2;
+        var textTop = Math.Round(centerY - (layout.Height + subGap + sub.Height) / 2);
+        layout.Draw(ctx, Math.Round(x), textTop, foreground);
+        sub.Draw(ctx, Math.Round(x), textTop + layout.Height + subGap,
+            HasVersions ? foreground.Fade(0.78) : theme.TextDisabled);
+        x += TextBlockWidth;
 
         // 竖线 + 下拉箭头：窄窄一段，读起来是「一颗按钮，右边能展开」
         x += 14;

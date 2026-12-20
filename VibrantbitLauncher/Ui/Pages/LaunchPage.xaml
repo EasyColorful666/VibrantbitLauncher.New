@@ -6,10 +6,10 @@
       启动页 · 首页
       ============================================================================
 
-          ┌─────────────┬────────────────────────────────┐
-          │ 当前身份      │ 当前实例                        │
-          │ 头像 名字 类型 │ 版本 · 体量 · 最近              │
-          └─────────────┴────────────────────────────────┘
+          ┌─────────────┐
+          │ 当前身份      │
+          │ 头像 名字 类型 │
+          └─────────────┘
 
           ┌───────────────────────────────────────────────┐
           │  自定义卡片区（设置 → 自定义布局 里添加）      │
@@ -17,7 +17,7 @@
 
           [ ▶ 启动游戏 | ⌃ ]  [版本设置]  [工具箱]  [配装码]
 
-      版式只有三块：顶部左右两张固定卡、中间由用户决定放什么的卡片区、
+      版式只有三块：左上当前身份卡、中间由用户决定放什么的卡片区、
       压在最底下的操作栏。没有页头标题 —— 这一页本来就叫「启动」。
   -->
 
@@ -28,11 +28,10 @@
     <RowDefinition Height="Auto" />
   </Grid.RowDefinitions>
 
-  <!--  ==================== 顶部：左账户 · 右当前实例  ====================  -->
-  <Grid x:Name="topRow" Grid.Row="0" ColumnSpacing="28">
+  <!--  ==================== 顶部：当前身份  ====================  -->
+  <Grid x:Name="topRow" Grid.Row="0">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="340" />
-      <ColumnDefinition Width="*" />
     </Grid.ColumnDefinitions>
 
     <!--  ── 左上：当前身份 ──  -->
@@ -40,7 +39,7 @@
             VerticalAlignment="Top">
       <Grid>
         <!--  显式 Auto 行：Grid 默认行列是 *，不声明的话第二轮以有限高度测量时
-              会把卡片 DesiredSize 撑到和右侧实例卡一样高，VerticalAlignment="Top" 也就失效了  -->
+              会把卡片 DesiredSize 撑满整行高度，VerticalAlignment="Top" 也就失效了  -->
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -74,73 +73,12 @@
         </StackPanel>
       </Grid>
     </Border>
-
-    <!--  ── 右上：当前实例舞台 ──  -->
-    <Border x:Name="launchStage" Grid.Column="1" Classes="hero" IsVisible="{Binding ShowLaunchCard}">
-      <StackPanel Spacing="0">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-          </Grid.ColumnDefinitions>
-
-          <TextBlock Grid.Column="0" Classes="eyebrow" Text="当前实例" />
-          <TextBlock x:Name="greetingText" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
-                     Classes="caption" Text="{Binding GreetingText}" IsVisible="{Binding ShowGreeting}" />
-        </Grid>
-
-        <TextBlock x:Name="stageVersion" Margin="0,6,0,0" Classes="display" Text="未选择实例" />
-
-        <StackPanel Margin="0,14,0,0" Orientation="Horizontal" Spacing="8">
-          <Border Classes="chip">
-            <TextBlock Classes="caption" Text="Minecraft" />
-          </Border>
-          <Border Classes="chip">
-            <TextBlock x:Name="stageVersionChip" Classes="caption" Text="—" />
-          </Border>
-        </StackPanel>
-
-        <StackPanel x:Name="instanceOverview" IsVisible="{Binding ShowInstanceOverview}">
-          <Border Margin="0,20,0,0" Classes="hr" />
-
-          <!--  指标条：有几个实例、占了多少盘 —— 启动器上唯一值得常驻的两个数  -->
-          <Grid Margin="0,16,0,0">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <StackPanel Grid.Column="0" Spacing="5">
-              <TextBlock Classes="value" Text="{Binding InstanceCountText}" />
-              <TextBlock Classes="caption" Text="已安装" />
-            </StackPanel>
-
-            <Border Grid.Column="1" Width="1" Height="36" Margin="24,0" VerticalAlignment="Center" Classes="divider" />
-
-            <StackPanel Grid.Column="2" Spacing="5">
-              <TextBlock Classes="value" Text="{Binding InstanceSizeText}" />
-              <TextBlock Classes="caption" Text="总大小" />
-            </StackPanel>
-          </Grid>
-        </StackPanel>
-
-        <!--  最近用过的实例：可见性只由代码决定（SyncRecent），不写绑定  -->
-        <StackPanel x:Name="recentRow" Margin="0,16,0,0" Orientation="Horizontal" Spacing="2"
-                    IsVisible="False">
-          <TextBlock Margin="0,0,6,0" VerticalAlignment="Center" Classes="caption" Text="最近" />
-          <StackPanel x:Name="recentHost" Orientation="Horizontal" Spacing="2" />
-        </StackPanel>
-      </StackPanel>
-    </Border>
   </Grid>
 
   <!--  ==================== 中间：自定义卡片区  ====================
-        卡片由「设置 → 自定义布局」勾选；按勾选顺序从左到右、从上到下排。
-        没勾任何卡片时这块是空的 —— 页面上只剩顶部两张固定卡与底部操作栏。  -->
-  <ScrollViewer x:Name="customScroll" Grid.Row="1" Margin="0,16,0,0" ShowScrollBar="True">
-    <WrapPanel x:Name="customHost" Orientation="Horizontal" HorizontalSpacing="16" VerticalSpacing="16" />
-  </ScrollViewer>
+        画布（LayoutCanvas）由代码塞进 customScroll.Child：卡片位置来自「设置 → 自定义布局」，
+        按勾选顺序从左到右、从上到下排。没摆任何卡片时这块是空的 —— 页面上只剩顶部身份卡与底部操作栏。  -->
+  <ScrollViewer x:Name="customScroll" Grid.Row="1" Margin="0,16,0,0" ShowScrollBar="True" />
 
   <!--  ==================== Java 自动安装通知条  ====================
         点「启动游戏」时机器上没有能跑的 Java，就在这一条里当场下载并装好。

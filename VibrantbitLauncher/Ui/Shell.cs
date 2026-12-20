@@ -240,7 +240,7 @@ public sealed class Shell
 
         var failed = 0;
 
-        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail" })
+        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "settings", "layout", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail" })
         {
             try
             {
@@ -761,6 +761,7 @@ public sealed class Shell
         Register("java", () => new JavaDownloadPage());
         Register("news", () => new NewsDetailPage());
         Register("modDetail", () => new ModDetailPage());
+        Register("layout", () => new LayoutPage());
 
         AppNavigation.Navigator = key =>
         {

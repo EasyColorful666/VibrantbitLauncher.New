@@ -7,10 +7,10 @@ using VibrantbitLauncher.ViewModels.Windows;
 namespace VibrantbitLauncher.Pages;
 
 /// <summary>
-/// 启动页：左上当前身份、右上当前实例、中间自定义卡片区、最底下操作栏。
+/// 启动页：左上当前身份、中间自定义卡片区、最底下操作栏。
 ///
 /// <para>
-/// 原来的左栏版本列表与右栏快捷设置都撤掉了：
+/// 原来的左栏版本列表、右栏快捷设置以及右上当前实例卡都撤掉了：
 /// 选版本 + 启动合并成底部一颗组合按钮（点开在按钮上方列出版本），
 /// Java / 目录 / 外观这些低频项回到设置页；中间留白交给「设置 → 自定义布局」勾选的预设卡片。
 /// </para>
@@ -20,14 +20,9 @@ public sealed partial class LaunchPage : ShellPage
     private readonly RunPageViewModel _vm = AppServices.Launch;
 
     private StackPanel _launchActions = null!;
-    private Border _launchStage = null!;
-    private StackPanel _recentRow = null!;
-    private StackPanel _recentHost = null!;
-    private TextBlock _stageVersion = null!;
-    private TextBlock _stageVersionChip = null!;
     private Border _avatarRing = null!;
     private Border _presenceDot = null!;
-    private WrapPanel _customHost = null!;
+    private LayoutCanvas _customCanvas = null!;
     private ScrollViewer _customScroll = null!;
     private LaunchComboButton _launchCombo = null!;
 
@@ -42,15 +37,13 @@ public sealed partial class LaunchPage : ShellPage
         Load("Ui.Pages.LaunchPage.xaml", _vm);
 
         _launchActions = Find<StackPanel>("launchActions");
-        _launchStage = Find<Border>("launchStage");
-        _recentRow = Find<StackPanel>("recentRow");
-        _recentHost = Find<StackPanel>("recentHost");
-        _stageVersion = Find<TextBlock>("stageVersion");
-        _stageVersionChip = Find<TextBlock>("stageVersionChip");
         _avatarRing = Find<Border>("avatarRing");
         _presenceDot = Find<Border>("presenceDot");
-        _customHost = Find<WrapPanel>("customHost");
         _customScroll = Find<ScrollViewer>("customScroll");
+
+        // 自定义卡片画布：和「自定义布局」页共用 LayoutCanvas + 同一份坐标
+        _customCanvas = new LayoutCanvas();
+        _customScroll.Child = _customCanvas;
 
         // 组合按钮：整颗强调色，右侧一段下拉箭头；列表由页面负责向上弹出。
         _launchCombo = new LaunchComboButton();
@@ -93,6 +86,7 @@ public sealed partial class LaunchPage : ShellPage
 
     private void OnVersionListChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncVersionState();
 
+    /// <summary>最近游玩的集合变了（扫盘完成时整体重建），「快速开始」卡片重新挑按钮。</summary>
     private void OnRecentListChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshQuickStartCard();
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
@@ -101,7 +95,6 @@ public sealed partial class LaunchPage : ShellPage
         {
             case nameof(RunPageViewModel.IsRefreshing):
             case nameof(RunPageViewModel.MinecraftVersions):
-            case nameof(RunPageViewModel.ShowLaunchCard):
                 SyncVersionState();
                 break;
 
@@ -121,7 +114,7 @@ public sealed partial class LaunchPage : ShellPage
     //  ==================== 版本与舞台  ====================
 
     /// <summary>
-    /// 版本列表变化后对齐三处：组合按钮能否点、当前选中的版本、右上舞台上的版本号。
+    /// 版本列表变化后对齐两处：组合按钮能否点、当前选中的版本。
     /// 旧选中 id 如果还在就保留（不要每次扫盘都把用户选的版本跳回第一个）。
     /// </summary>
     private void SyncVersionState()
@@ -148,79 +141,9 @@ public sealed partial class LaunchPage : ShellPage
             }
         }
 
-        SyncRecent();
-        UpdateStage();
+        // 按钮第二行小字跟着当前选中的实例走
+        _launchCombo.CurrentGame = SelectedRow()?.Version ?? string.Empty;
     }
-
-    private void SyncRecent()
-    {
-        _recentHost.Clear();
-
-        foreach (var recent in _vm.RecentInstances)
-        {
-            var label = new TextBlock(recent.Id, 12) { Foreground = Theme.Current.TextSecondary };
-            var chip = new Border(label, 8, 999)
-            {
-                Padding = new Thickness(8, 2),
-                Background = Theme.Current.Sunken
-            };
-
-            var button = new Button { Content = chip, Kind = ButtonKind.Subtle, Padding = new Thickness(0) };
-            button.ToolTip = recent.TimeText;
-
-            var id = recent.Id;
-            button.Click += () =>
-            {
-                if (!_vm.MinecraftVersions.Any(v => v.Version == id))
-                    return;
-
-                _selectedVersionId = id;
-                _vm.SelectedVersion = id;
-                UpdateStage();
-            };
-
-            _recentHost.Add(button);
-        }
-
-        // 按「真的加进去几个 chip」判断，避免留下孤零零的「最近」标签。
-        _recentRow.IsVisible = _vm.ShowRecent && _recentHost.Children.Count > 0;
-    }
-
-    private void UpdateStage()
-    {
-        string text;
-        string chip;
-
-        if (_vm.MinecraftVersions.Count == 0)
-        {
-            var scanning = _vm.IsRefreshing;
-            text = scanning ? "正在扫描…" : "未安装";
-            chip = "—";
-        }
-        else
-        {
-            var selected = SelectedVersionId();
-            text = selected ?? "未选择实例";
-            chip = selected ?? "—";
-        }
-
-        // 版本号变了才重播换装动效：同一个值反复刷新（扫盘、回填）不该闪一下
-        if (_stageVersion.Text != text && AppServices.Shell is { } shell)
-        {
-            _stageVersion.Text = text;
-            _stageVersionChip.Text = chip;
-            shell.MotionFx.PlaySwap(_stageVersion);
-            return;
-        }
-
-        _stageVersion.Text = text;
-        _stageVersionChip.Text = chip;
-    }
-
-    private string? SelectedVersionId()
-        => string.IsNullOrEmpty(_selectedVersionId)
-            ? null
-            : _vm.MinecraftVersions.Any(v => v.Version == _selectedVersionId) ? _selectedVersionId : null;
 
     private LocalVersion? SelectedRow()
         => string.IsNullOrEmpty(_selectedVersionId)
@@ -241,10 +164,16 @@ public sealed partial class LaunchPage : ShellPage
             return;
         }
 
-        var menu = new Menu();
+        // 下拉列表比默认菜单大一档：版本号是这一页最常点的东西，字大、行高，扫一眼就能挑
+        var menu = new Menu { Padding = new Thickness(8) };
         foreach (var version in versions)
         {
-            var item = new MenuItem(version.Version);
+            var item = new MenuItem(version.Version)
+            {
+                FontSize = 16,
+                Height = 44,
+                MinWidth = 200
+            };
             if (string.Equals(version.Version, _selectedVersionId, StringComparison.Ordinal))
                 item.Shortcut = "当前";
 
@@ -261,7 +190,7 @@ public sealed partial class LaunchPage : ShellPage
     {
         _selectedVersionId = version.Version;
         _vm.SelectedVersion = version.Version;
-        UpdateStage();
+        _launchCombo.CurrentGame = version.Version;
         version.RunCommand?.Execute(version.Version);
     }
 

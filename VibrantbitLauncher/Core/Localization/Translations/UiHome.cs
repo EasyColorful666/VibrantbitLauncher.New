@@ -87,6 +87,24 @@ internal static class UiHome
             "Offline accounts can't join official servers. For a custom auth server, fill in its address under External login.";
         d["头像加载失败"] = "Couldn't load avatar";
 
+        // ===== 启动按钮小字 =====
+        d["当前游戏："] = "Current game: ";
+
+        // ===== 布局页（拖拽画布） =====
+        d["把底栏的卡片拖进画布；画布里的卡片直接按住拖动换位置，右上角 × 移除"] =
+            "Drag cards from the bar below into the canvas; drag a card on the canvas to move it, × removes it";
+        d["清空画布"] = "Clear canvas";
+        d["画布还是空的，把底栏的卡片拖进来"] =
+            "The canvas is empty — drag a card here from the bar below";
+        d["可用控件"] = "Available cards";
+        d["拖进画布添加；点一下也能直接放进空位"] =
+            "Drag into the canvas to add; a click also drops it in a free spot";
+        d["移除这张卡片"] = "Remove this card";
+        d["启动页布局"] = "Launch page layout";
+        d["打开布局页面"] = "Open layout page";
+        d["打开布局页面：从底栏把卡片拖进画布，拖动卡片调整位置，摆好自动保存"] =
+            "Open the layout page: drag cards from the bottom bar into the canvas, move them around; changes are saved automatically";
+
         // ===== 设置 · 自定义布局 =====
         d["自定义布局"] = "Custom layout";
         d["自定义卡片"] = "Custom cards";

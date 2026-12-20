@@ -114,10 +114,13 @@ namespace VibrantbitLauncher.Services
         // ===== 启动页 · 自定义布局 =====
 
         /// <summary>
-        /// 启动页中间显示的自定义卡片 id 列表（按添加顺序排列）。
-        /// 预设见 <c>HomeCards</c>；空列表表示不显示任何自定义卡片。
+        /// 旧版「设置 → 自定义布局」里的勾选列表（只记顺序，启动页自动换行）。
+        /// 新布局页改用 <see cref="HomeLayout"/>；首次读取时由 <see cref="SettingsService.EnsureHomeLayout"/> 迁移。
         /// </summary>
         public List<string> HomeCustomCards { get; set; } = new();
+
+        /// <summary>启动页中间卡片的位置（见 <see cref="HomeCardSlot"/>），由「自定义布局」页面拖出来。</summary>
+        public List<HomeCardSlot> HomeLayout { get; set; } = new();
 
         /// <summary>启动页「便签」卡片里写的文字。</summary>
         public string HomeNote { get; set; } = string.Empty;
@@ -550,6 +553,62 @@ namespace VibrantbitLauncher.Services
 
             Current.PlayTimeSeconds = Math.Max(0, Current.PlayTimeSeconds) + seconds;
             Save();
+        }
+
+        // ===== 启动页布局 =====
+
+        /// <summary>
+        /// 取启动页中间卡片的布局（布局页与启动页共用一份）。
+        /// 旧版 <see cref="AppSettings.HomeCustomCards"/> 只记勾选顺序，首次读取时按 3 列网格迁成坐标并清空旧列表；
+        /// 顺带剔掉下架 id、重复项并把越界坐标夹回画布内，手改配置文件也不会画出画布外。
+        /// </summary>
+        public static List<HomeCardSlot> EnsureHomeLayout()
+        {
+            var settings = Current;
+            settings.HomeLayout ??= new List<HomeCardSlot>();
+
+            if (settings.HomeLayout.Count == 0 && settings.HomeCustomCards is { Count: > 0 })
+            {
+                var migrated = new HashSet<string>(StringComparer.Ordinal);
+                var index = 0;
+                foreach (var id in settings.HomeCustomCards)
+                {
+                    if (string.IsNullOrEmpty(id) || !migrated.Add(id) || HomeCardCatalog.Find(id) is null)
+                        continue;
+
+                    settings.HomeLayout.Add(new HomeCardSlot
+                    {
+                        Id = id,
+                        X = (index % 3) * HomeCardLayout.GridColumnRatioStep,
+                        Y = (index / 3) * HomeCardLayout.RowStep
+                    });
+                    index++;
+                }
+
+                settings.HomeCustomCards = new List<string>();
+                if (settings.HomeLayout.Count > 0)
+                    Save();
+            }
+
+            var clean = new List<HomeCardSlot>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var slot in settings.HomeLayout)
+            {
+                if (slot is null || string.IsNullOrEmpty(slot.Id) || !seen.Add(slot.Id)
+                    || HomeCardCatalog.Find(slot.Id) is null)
+                {
+                    continue;
+                }
+
+                slot.X = Math.Clamp(double.IsFinite(slot.X) ? slot.X : 0, 0, 1);
+                slot.Y = Math.Clamp(double.IsFinite(slot.Y) ? slot.Y : 0, 0, HomeCardLayout.MaxY);
+                clean.Add(slot);
+            }
+
+            if (clean.Count != settings.HomeLayout.Count)
+                settings.HomeLayout = clean;
+
+            return settings.HomeLayout;
         }
 
         // ===== 账户保存（直接使用 MinecraftLaunch 类型） =====

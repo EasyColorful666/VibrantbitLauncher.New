@@ -9,8 +9,8 @@ namespace VibrantbitLauncher.Pages;
 
 /// <summary>
 /// 启动页中间的自定义卡片：时钟 / 快捷开关 / 游玩时长 / 快速开始 / 便签 / 随机启动 / 游戏目录 / 运行环境。
-/// 卡片都由「设置 → 自定义布局」按 <see cref="AppSettings.HomeCustomCards"/> 里的 id 勾选出来，
-/// 这里只负责按 id 还原成真正的控件；未知 id 静默跳过，不破坏整页。
+/// 卡片位置来自「自定义布局」页写下的 <see cref="AppSettings.HomeLayout"/>（id + 横向占比 + 纵向像素），
+/// 这里按 id 还原成真正的控件，按坐标摆进 <see cref="LayoutCanvas"/>；未知 id 静默跳过，不破坏整页。
 /// </summary>
 public sealed partial class LaunchPage
 {
@@ -30,7 +30,7 @@ public sealed partial class LaunchPage
 
     private void BuildCustomCards()
     {
-        _customHost.Clear();
+        _customCanvas.ClearAll();
         _clockTime = null;
         _clockDate = null;
         _playTotal = null;
@@ -40,16 +40,10 @@ public sealed partial class LaunchPage
         _envMemory = null;
         _quickStartHost = null;
 
-        var settings = SettingsService.Current;
-        settings.HomeCustomCards ??= new List<string>();
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var id in settings.HomeCustomCards)
+        // 旧版只记勾选顺序的 HomeCustomCards 会在这里首次迁成坐标
+        foreach (var slot in SettingsService.EnsureHomeLayout().ToList())
         {
-            if (string.IsNullOrEmpty(id) || !seen.Add(id))
-                continue;
-
-            if (HomeCardCatalog.Find(id) is not { } preset)
+            if (HomeCardCatalog.Find(slot.Id) is not { } preset)
                 continue;
 
             var card = preset.Id switch
@@ -66,7 +60,7 @@ public sealed partial class LaunchPage
             };
 
             if (card is not null)
-                _customHost.Add(card);
+                _customCanvas.AddAt(card, slot.X, slot.Y);
         }
     }
 

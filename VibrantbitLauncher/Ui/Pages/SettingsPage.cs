@@ -154,7 +154,6 @@ public sealed class SettingsPage : ShellPage
     private void BuildCatalog()
     {
         _categories.Add(General());
-        _categories.Add(Layout());
         _categories.Add(Game());
         _categories.Add(Appearance());
         _categories.Add(Network());
@@ -166,23 +165,12 @@ public sealed class SettingsPage : ShellPage
     {
         var settings = SettingsService.Current;
 
-        var home = new SectionDef
-        {
-            Caption = "启动页显示项",
-            Note = "启动页是按这几块拼起来的，关掉哪块，页面上就少一块。"
-        };
+        // 自定义布局改成独立页面：这里只留一个入口按钮，摆卡片都在那一页里拖
+        var layout = new SectionDef { Caption = "启动页布局" };
 
-        home.Rows.Add(new RowDef("当前实例卡片", "右侧写着实例名、版本与占用空间的那一块",
-            () => Toggle(settings.ShowHomeLaunchCard, v => settings.ShowHomeLaunchCard = v), "主页 实例 卡片"));
-
-        home.Rows.Add(new RowDef("问候语", "实例卡片右上角那句「晚上好」",
-            () => Toggle(settings.ShowHomeGreeting, v => settings.ShowHomeGreeting = v), "主页 问候"));
-
-        home.Rows.Add(new RowDef("最近游玩", "按最近使用时间排在前面的几个实例",
-            () => Toggle(settings.ShowHomeRecent, v => settings.ShowHomeRecent = v), "主页 最近 历史"));
-
-        home.Rows.Add(new RowDef("实例概览", "实例数量与占用的磁盘空间",
-            () => Toggle(settings.ShowHomeInstanceOverview, v => settings.ShowHomeInstanceOverview = v), "主页 概览 统计"));
+        layout.Rows.Add(new RowDef("自定义布局", "打开布局页面：从底栏把卡片拖进画布，拖动卡片调整位置，摆好自动保存",
+            () => Btn("打开布局页面", () => AppServices.Shell?.ShowPage("layout"), ButtonKind.Primary),
+            "自定义 布局 启动页 卡片 拖拽 拖放 时钟 便签 位置"));
 
         var window = new SectionDef { Caption = "窗口与更新" };
 
@@ -211,103 +199,8 @@ public sealed class SettingsPage : ShellPage
             Name = "通用",
             Icon = IconPaths.Home,
             Keywords = "通用 主页 启动页 窗口 托盘 更新",
-            Sections = { home, window }
+            Sections = { layout, window }
         };
-    }
-
-    /// <summary>
-    /// 「自定义布局」：启动页中间那块预设卡片的开关。勾选即写进 <c>HomeCustomCards</c>，
-    /// 启动页每次进入都按这份清单现场搭卡片，所以回到启动页就能看到。
-    /// </summary>
-    private CategoryDef Layout()
-    {
-        var settings = SettingsService.Current;
-
-        var cards = new SectionDef
-        {
-            Caption = "自定义卡片",
-            Note = "勾上的卡片会按添加顺序排在启动页中间；左上的当前身份、右上的当前实例与底部按钮保持不动。回到启动页即可看到变化。"
-        };
-
-        foreach (var preset in HomeCardCatalog.All)
-        {
-            var id = preset.Id;
-            cards.Rows.Add(new RowDef(preset.Name, preset.Description,
-                () => Toggle(settings.HomeCustomCards.Contains(id), v =>
-                {
-                    var list = settings.HomeCustomCards ??= new List<string>();
-                    list.Remove(id);
-                    if (v)
-                        list.Add(id);
-                }), preset.Keywords));
-        }
-
-        var actions = new SectionDef { Caption = "布局操作" };
-
-        actions.Rows.Add(new RowDef("恢复推荐布局", "时钟、游玩时长、快速开始三张常用卡片",
-            () => Btn("恢复推荐", () =>
-            {
-                settings.HomeCustomCards = HomeCardCatalog.Recommended.ToList();
-                SettingsService.Save();
-                Ui.Post(RefreshLayoutCategory);
-                Toast("已恢复推荐布局");
-            }, ButtonKind.Subtle), "推荐 默认 恢复 布局"));
-
-        actions.Rows.Add(new RowDef("清空卡片", "启动页中间一块不留，只剩顶部两块与底部按钮",
-            () => Btn("清空", () =>
-            {
-                settings.HomeCustomCards = new List<string>();
-                SettingsService.Save();
-                Ui.Post(RefreshLayoutCategory);
-                Toast("已清空自定义卡片");
-            }, ButtonKind.Subtle), "清空 移除 删除 全部 卡片"));
-
-        var note = new SectionDef { Caption = "便签" };
-
-        note.Rows.Add(new RowDef("便签内容", "显示在便签卡片上的文字，留空则显示提示语",
-            () =>
-            {
-                var box = Input(settings.HomeNote, "写点想记的东西…", 300);
-                var save = Btn("保存", () =>
-                {
-                    settings.HomeNote = box.Text?.Trim() ?? string.Empty;
-                    SettingsService.Save();
-                    Toast("便签已保存");
-                }, ButtonKind.Subtle);
-
-                box.Submitted += () =>
-                {
-                    settings.HomeNote = box.Text?.Trim() ?? string.Empty;
-                    SettingsService.Save();
-                    Toast("便签已保存");
-                };
-
-                var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                strip.Add(box);
-                strip.Add(save);
-                return strip;
-            }, "便签 笔记 备注 文字 note"));
-
-        return new CategoryDef
-        {
-            Name = "自定义布局",
-            Icon = IconPaths.Apps,
-            Keywords = "启动页 布局 卡片 自定义 时钟 快捷开关 游玩时长 快速开始 便签 随机启动 游戏目录 运行环境",
-            Sections = { cards, actions, note }
-        };
-    }
-
-    /// <summary>布局批量改完（推荐 / 清空）后重画当前分类，让每张卡片的勾选状态跟上。</summary>
-    private void RefreshLayoutCategory()
-    {
-        if (!string.IsNullOrWhiteSpace(_search.Text))
-            return;
-
-        var index = _categoryList.SelectedIndex;
-        if (index < 0 || index >= _categories.Count || _categories[index].Name != "自定义布局")
-            return;
-
-        ShowCategory(_categories[index]);
     }
 
     private CategoryDef Game()

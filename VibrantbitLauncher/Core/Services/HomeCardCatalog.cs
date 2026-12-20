@@ -7,6 +7,20 @@ namespace VibrantbitLauncher.Services;
 public sealed record HomeCardPreset(string Id, string Name, string Description, string Icon, string Keywords);
 
 /// <summary>
+/// 启动页中间画布上的一张卡片摆放记录：<see cref="Id"/> 对应 <see cref="HomeCardPreset.Id"/>。
+/// <para>
+/// <see cref="X"/> 是横向占比（0..1，0 = 贴左、1 = 贴右），窗口变宽变窄时卡片不会被挤出可视区；
+/// <see cref="Y"/> 是纵向像素（相对画布顶，画布固定高 3 行卡片）。
+/// </para>
+/// </summary>
+public sealed class HomeCardSlot
+{
+    public string Id { get; set; } = string.Empty;
+    public double X { get; set; }
+    public double Y { get; set; }
+}
+
+/// <summary>
 /// 启动页中间可添加的预设卡片目录。
 /// 设置页按这份目录列出开关，启动页按 id 还原成真正的卡片；两处共用同一份 id，避免对不上。
 /// </summary>
@@ -70,4 +84,23 @@ public static class HomeCardCatalog
 
     public static HomeCardPreset? Find(string? id)
         => string.IsNullOrEmpty(id) ? null : All.FirstOrDefault(p => p.Id == id);
+}
+
+/// <summary>启动页自定义卡片画布的尺寸约定：布局页与启动页共用，保证两边坐标一致。</summary>
+public static class HomeCardLayout
+{
+    public const double CardWidth = 272;
+    public const double CardHeight = 196;
+
+    /// <summary>画布固定高度：3 行卡片（0 / 212 / 424），超出由外层 ScrollViewer 竖向滚动。</summary>
+    public const double CanvasHeight = 620;
+
+    /// <summary>行距：卡片高 + 16 间隙。</summary>
+    public const double RowStep = 212;
+
+    /// <summary>卡片左上角 Y 的上限，防止把卡片拖出画布底。</summary>
+    public const double MaxY = CanvasHeight - CardHeight;
+
+    /// <summary>旧版勾选列表迁移成网格时，三列的横向占比。</summary>
+    public const double GridColumnRatioStep = 0.37;
 }
