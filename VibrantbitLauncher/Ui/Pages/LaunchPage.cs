@@ -32,6 +32,8 @@ public sealed partial class LaunchPage : ShellPage
     private Border _presenceDot = null!;
     private ComboBox _javaBox = null!;
     private TextBlock _envHint = null!;
+    private TextBlock _folderPath = null!;
+    private StackPanel _appearanceHost = null!;
     private LaunchComboButton _launchCombo = null!;
 
     /// <summary>下拉框里的 Java 列表（与 combo.Items 一一对应）。</summary>
@@ -58,6 +60,8 @@ public sealed partial class LaunchPage : ShellPage
         _presenceDot = Find<Border>("presenceDot");
         _javaBox = Find<ComboBox>("javaBox");
         _envHint = Find<TextBlock>("envHint");
+        _folderPath = Find<TextBlock>("folderPath");
+        _appearanceHost = Find<StackPanel>("appearanceHost");
 
         // 页头右侧：重新扫盘（丢掉 Java 扫描缓存，装完新 JDK 不用重启启动器）
         _header.Actions = new Button("重新扫描", ButtonKind.Subtle, () => _vm.RefreshCommand.Execute(null));
@@ -69,6 +73,9 @@ public sealed partial class LaunchPage : ShellPage
 
         // Java 下拉框：选中即写进设置，启动时按这里挑
         InitJavaCombo();
+
+        // 外观分段（亮 / 暗）：与设置页同一套胶囊控件
+        BuildAppearanceSegment();
 
         // 版本列表是异步扫盘填进去的：只订阅一次集合变化，
         // 扫完盘 / 切换目录后自动对齐列表、组合按钮与舞台。
@@ -381,6 +388,8 @@ public sealed partial class LaunchPage : ShellPage
     /// <summary>把检测到的 Java 同步进下拉框（扫描是异步的，每次通知都重填）。</summary>
     private void RefreshEnvCard()
     {
+        _folderPath.Text = SettingsService.ResolveMinecraftFolder();
+
         _javaSyncing = true;
         _javaEntries.Clear();
         _javaBox.Items.Clear();
@@ -426,6 +435,51 @@ public sealed partial class LaunchPage : ShellPage
         SettingsService.SetJavaPath(path);
         SettingsService.Save();
         RefreshEnvCard();
+    }
+
+    //  ==================== 外观 & Minecraft 文件夹 ====================
+
+    /// <summary>
+    /// 「外观」分段：亮 / 暗两档（「跟随系统」在设置页里）。当前是跟随系统时
+    /// 先按系统明暗亮着对应的档，点一下就固定成那一档。
+    /// </summary>
+    private void BuildAppearanceSegment()
+    {
+        var keys = new[] { "Light", "Dark" };
+        var index = Array.FindIndex(keys, k => string.Equals(SettingsService.Current.Theme, k, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+            index = SettingsService.SystemIsDark ? 1 : 0;
+
+        _appearanceHost.Clear();
+        _appearanceHost.Add(SettingsPage.Segment(new[] { "亮色", "暗色" }, index,
+            i => ApplyThemeKey(keys[i])));
+    }
+
+    private static void ApplyThemeKey(string key)
+    {
+        // 值没变就别再刷一次主题：ApplyTheme 会重建整页，白刷一次白闪
+        if (string.Equals(SettingsService.Current.Theme, key, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        SettingsService.Current.Theme = key;
+        SettingsService.Save();
+        SettingsService.ApplyTheme();
+    }
+
+    /// <summary>「更改」：换 Minecraft 文件夹，立即生效；实例列表要点「重新扫描」才会跟着换。</summary>
+    private async void OnChangeFolderClick()
+    {
+        var path = AppServices.FilePicker is { } picker
+            ? await picker.PickFolderAsync("选择 .minecraft 目录")
+            : null;
+
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        SettingsService.SetMinecraftFolder(path);
+        SettingsService.Save();
+        _folderPath.Text = SettingsService.ResolveMinecraftFolder();
+        AppServices.Notifications?.Success("游戏目录已更新，可用右上角「重新扫描」刷新实例", "Minecraft 文件夹");
     }
 
     //  ==================== Java 自动安装条 ====================

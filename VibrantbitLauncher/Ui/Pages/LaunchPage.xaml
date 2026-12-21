@@ -69,8 +69,10 @@
       </Grid>
     </Border>
 
-    <!--  ── 右栏：身份 / 当前实例 / 运行环境 ──  -->
-    <StackPanel Grid.Column="1" Spacing="12">
+    <!--  ── 右栏：身份 / 当前实例 / 运行环境 ──
+          卡片多了会超出窗口高，整栏套一个 ScrollViewer（内容超高才出现滚动条）。  -->
+    <ScrollViewer Grid.Column="1" ShowScrollBar="True">
+      <StackPanel Spacing="12">
 
       <!--  当前身份：有账户是强调色圈，没账户退成灰线  -->
       <Border x:Name="identityCard" Classes="group" Padding="18,16">
@@ -169,9 +171,11 @@
         </StackPanel>
       </Border>
 
-      <!--  运行环境：启动用哪个 Java，不选则自动挑  -->
+      <!--  运行环境：Java、Minecraft 文件夹、外观三段，段间细分隔线  -->
       <Border Classes="group" Padding="18,16">
         <StackPanel Spacing="0">
+
+          <!--  ── Java ──  -->
           <TextBlock Classes="subtitle" Text="运行环境" />
 
           <StackPanel Margin="0,12,0,0" Spacing="3">
@@ -179,7 +183,7 @@
             <TextBlock x:Name="envHint" Classes="caption" Text="未设置，启动时自动选择" />
           </StackPanel>
 
-          <Grid Margin="0,12,0,0" ColumnSpacing="8">
+          <Grid Margin="0,10,0,0" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="*" />
               <ColumnDefinition Width="Auto" />
@@ -191,9 +195,44 @@
             <Button Grid.Column="1" Classes="subtle" Text="浏览" VerticalAlignment="Center"
                     Click="OnBrowseJavaClick" />
           </Grid>
+
+          <Border Margin="0,16,0,0" Classes="hr" />
+
+          <!--  ── Minecraft 文件夹 ──  -->
+          <StackPanel Margin="0,14,0,0" Spacing="3">
+            <Grid ColumnSpacing="8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <TextBlock Grid.Column="0" Classes="body" Bold="True" VerticalAlignment="Center"
+                         Text="Minecraft 文件夹" />
+
+              <Button Grid.Column="1" Classes="subtle" Text="更改" Click="OnChangeFolderClick" />
+            </Grid>
+
+            <TextBlock x:Name="folderPath" Classes="caption" Text="—" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+
+          <Border Margin="0,16,0,0" Classes="hr" />
+
+          <!--  ── 外观 ──  -->
+          <Grid Margin="0,14,0,0" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0" Classes="body" Bold="True" VerticalAlignment="Center" Text="外观" />
+
+            <!--  分段胶囊由代码填（与设置页同一套控件）  -->
+            <StackPanel x:Name="appearanceHost" Grid.Column="1" Orientation="Horizontal" />
+          </Grid>
         </StackPanel>
       </Border>
     </StackPanel>
+    </ScrollViewer>
   </Grid>
 
   <!--  ==================== Java 自动安装通知条  ====================

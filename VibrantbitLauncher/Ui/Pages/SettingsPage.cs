@@ -1006,7 +1006,8 @@ public sealed class SettingsPage : ShellPage
     }
 
     /// <summary>分段胶囊：三选一用一串并排的胶囊，比下拉框少一次点击。</summary>
-    private static Element Segment(string[] labels, int index, Action<int> apply)
+    /// <summary>分段胶囊（sunken 底 + 白底选中项）。启动页「外观」卡也复用这一套。</summary>
+    internal static Element Segment(string[] labels, int index, Action<int> apply)
     {
         var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         var buttons = new List<RadioButton>();
