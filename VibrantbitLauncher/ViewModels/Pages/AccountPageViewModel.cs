@@ -701,7 +701,11 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 MainWindowViewModel.MainModel.Account = null;
                 MainWindowViewModel.MainModel.IsMicrosoftAccount = false;
                 SettingsService.SetSelectedAccount(string.Empty);
-                UpdateSelectionFlags(null);
+
+                // Hero 卡的姓名/类型/头像绑在 SelectedAccountName 等三个属性上，
+                // 只调 UpdateSelectionFlags 的话这三处还留着被删账户的信息 ——
+                // 走 UpdateSelectedDisplay(null) 一并退回「未选择账户」占位。
+                UpdateSelectedDisplay(null);
             }
         }
     }
