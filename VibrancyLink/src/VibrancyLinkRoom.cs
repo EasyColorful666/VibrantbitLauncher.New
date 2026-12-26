@@ -28,11 +28,11 @@ public sealed class VibrancyLinkRoom : IAsyncDisposable
     /// <summary>兼容旧 API 的等待时长；现在常驻等待对方上线，不再按这个时间判失败。</summary>
     public TimeSpan WaitForPeer { get; init; } = TimeSpan.FromSeconds(90);
 
-    /// <summary>打洞本身的超时。</summary>
-    public TimeSpan PunchTimeout { get; init; } = TimeSpan.FromSeconds(8);
+    /// <summary>打洞本身的超时；异地跨运营商需要足够时间把双方 NAT 顶开。</summary>
+    public TimeSpan PunchTimeout { get; init; } = TimeSpan.FromSeconds(18);
 
     /// <summary>等对方上线时多久刷新一次公网映射并补发候选（顺便续信令房间的 TTL）。</summary>
-    private static readonly TimeSpan WaitSlice = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan WaitSlice = TimeSpan.FromSeconds(20);
 
     /// <summary>重连间隔；带随机抖动错开两端抢房间槽位。</summary>
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
@@ -63,6 +63,9 @@ public sealed class VibrancyLinkRoom : IAsyncDisposable
 
     /// <summary>隧道运行期异常（诊断用）；不触发界面状态变化。</summary>
     public event Action<Exception>? Faulted;
+
+    /// <summary>打洞诊断（本机/对端候选与 NAT 类型线索）；宿主可写进日志。</summary>
+    public event Action<string>? Diagnostics;
 
     public VibrancyLinkRoom(VRoomCode room, bool isHost, string signalingEndpoint)
     {
@@ -132,6 +135,7 @@ public sealed class VibrancyLinkRoom : IAsyncDisposable
                 Status?.Invoke(_tunnel.PortMappingMethod is string method
                     ? $"已通过 {method} 自动开放本机端口，正在连接信令服务器…"
                     : "正在连接信令服务器…");
+                Diagnostics?.Invoke($"本机 {_tunnel.NatSummary}；候选 [{string.Join(", ", localCandidates)}]");
 
                 _signaling = new SignalingClient();
                 var peerReady = new TaskCompletionSource<SignalingClient.RemotePeer>(
@@ -144,7 +148,13 @@ public sealed class VibrancyLinkRoom : IAsyncDisposable
                     TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                     TaskScheduler.Default);
                 var peerLeft = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _signaling.PeerJoined += peer => peerReady.TrySetResult(peer);
+                _signaling.PeerJoined += peer =>
+                {
+                    peerReady.TrySetResult(peer);
+                    // 对方每 20 秒补发的新映射也要实时并进打洞目标，
+                    // 否则对方 NAT 端口漂移后我方还一直朝旧地址发 HELLO。
+                    _tunnel?.UpdateCandidates(BuildCandidates(peer));
+                };
                 _signaling.Rejected += reason => peerReady.TrySetException(new SignalingException(reason));
                 _signaling.Disconnected += () =>
                 {
@@ -191,14 +201,8 @@ public sealed class VibrancyLinkRoom : IAsyncDisposable
 
                 Status?.Invoke("正在打洞直连…");
 
-                var candidates = new List<IPEndPoint>();
-                if (!string.IsNullOrWhiteSpace(peer.PublicMapping)
-                    && IPEndPoint.TryParse(peer.PublicMapping, out var pub))
-                {
-                    candidates.Add(pub);
-                }
-
-                candidates.AddRange(Candidates.Parse(peer.LanCandidates));
+                var candidates = BuildCandidates(peer);
+                Diagnostics?.Invoke($"对方候选 [{string.Join(", ", candidates)}]；本机 {_tunnel.NatSummary}");
 
                 var stream = await _tunnel.PunchAsync(candidates, PunchTimeout, ct).ConfigureAwait(false);
 
@@ -240,6 +244,25 @@ public sealed class VibrancyLinkRoom : IAsyncDisposable
                 await HandleCycleFailureAsync($"联机出错：{ex.Message}", ct).ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>信令给的对方候选（公网映射 + 局域网/STUN 地址）转成可发送的端点。</summary>
+    private static List<IPEndPoint> BuildCandidates(SignalingClient.RemotePeer peer)
+    {
+        var list = new List<IPEndPoint>();
+        if (!string.IsNullOrWhiteSpace(peer.PublicMapping)
+            && IPEndPoint.TryParse(peer.PublicMapping, out var pub))
+        {
+            list.Add(pub);
+        }
+
+        foreach (var endpoint in Candidates.Parse(peer.LanCandidates))
+        {
+            if (!list.Contains(endpoint))
+                list.Add(endpoint);
+        }
+
+        return list;
     }
 
     private async Task HandleCycleFailureAsync(string message, CancellationToken ct)

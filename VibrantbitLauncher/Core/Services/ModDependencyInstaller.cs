@@ -186,40 +186,61 @@ public static class ModDependencyInstaller
             var name = string.IsNullOrWhiteSpace(candidate.Title) ? candidate.ModId : candidate.Title;
             onProgress?.Invoke($"正在补全依赖：{name}");
 
-            try
-            {
-                var fileName = SanitizeFileName(string.IsNullOrWhiteSpace(candidate.FileName)
-                    ? candidate.Slug + ".jar"
-                    : candidate.FileName);
-                var target = BuildUniquePath(modsFolder, fileName);
+            // Modrinth 与 CurseForge 并行解析时互为备选：主链接下载失败就自动换另一个平台。
+            var sources = new List<DependencyCandidate> { candidate };
+            sources.AddRange(candidate.Alternatives);
 
-                if (candidate.Sha1.Length > 0 && HasSameSha1(modsFolder, candidate.Sha1))
+            Exception? lastError = null;
+            var succeeded = false;
+
+            foreach (var source in sources)
+            {
+                DownloadTaskItem? task = null;
+                try
                 {
-                    installed++;
-                    continue;
+                    var fileName = SanitizeFileName(string.IsNullOrWhiteSpace(source.FileName)
+                        ? source.Slug + ".jar"
+                        : source.FileName);
+                    var target = BuildUniquePath(modsFolder, fileName);
+
+                    if (source.Sha1.Length > 0 && HasSameSha1(modsFolder, source.Sha1))
+                    {
+                        succeeded = true;
+                        break;
+                    }
+
+                    task = tasks?.CreateTask(fileName, DownloadTaskType.ModDownload);
+                    var item = new DownloadItem(
+                        source.Url,
+                        target,
+                        ExpectedSize: source.Size,
+                        Sha1: string.IsNullOrWhiteSpace(source.Sha1) ? null : source.Sha1,
+                        DisplayName: name);
+
+                    await FileDownloader.DownloadAsync(item).ConfigureAwait(false);
+                    if (task is not null)
+                        tasks?.CompleteTask(task, $"已补全依赖：{name}");
+                    succeeded = true;
+                    break;
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    if (task is not null)
+                        tasks?.FailTask(task, ex.Message);
+                    Serilog.Log.Warning(ex, "自动补全依赖失败：{Id}（来源 {Source}）",
+                        candidate.ModId, source.Source);
+                }
+            }
 
-                var task = tasks?.CreateTask(fileName, DownloadTaskType.ModDownload);
-                var item = new DownloadItem(
-                    candidate.Url,
-                    target,
-                    ExpectedSize: candidate.Size,
-                    Sha1: string.IsNullOrWhiteSpace(candidate.Sha1) ? null : candidate.Sha1,
-                    DisplayName: name);
-
-                await FileDownloader.DownloadAsync(item).ConfigureAwait(false);
-                tasks?.CompleteTask(task, $"已补全依赖：{name}");
+            if (succeeded)
                 installed++;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                Serilog.Log.Warning(ex, "自动补全依赖失败：{Id}", candidate.ModId);
-                failures.Add($"{name}：{ex.Message}");
-            }
+            else
+                failures.Add($"{name}：{lastError?.Message ?? "所有来源都下载失败"}");
         }
 
         return (installed, failures);

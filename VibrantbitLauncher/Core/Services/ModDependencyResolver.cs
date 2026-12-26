@@ -95,21 +95,27 @@ public sealed class ModHealthReport
     }
 }
 
-/// <summary>「缺失依赖」对应的、可以从 Modrinth 补全的一个候选文件。</summary>
+/// <summary>「缺失依赖」对应的、可以从 Modrinth 或 CurseForge 补全的一个候选文件。</summary>
 public sealed class DependencyCandidate
 {
     public string ModId { get; init; } = string.Empty;
     public string RequiredBy { get; init; } = string.Empty;
 
-    /// <summary>找到的 Modrinth 项目（null 表示没找到，只能手动处理）。</summary>
+    /// <summary>找到的项目 slug（Modrinth 或 CurseForge）。</summary>
     public string Slug { get; init; } = string.Empty;
     public string Title { get; init; } = string.Empty;
     public string VersionNumber { get; init; } = string.Empty;
+
+    /// <summary>来源平台：Modrinth / CurseForge。</summary>
+    public string Source { get; init; } = "Modrinth";
 
     public string FileName { get; init; } = string.Empty;
     public string Url { get; init; } = string.Empty;
     public string Sha1 { get; init; } = string.Empty;
     public long Size { get; init; }
+
+    /// <summary>另一个平台的同款候选：主链接下载失败时自动顶上。</summary>
+    public List<DependencyCandidate> Alternatives { get; init; } = new();
 
     /// <summary>没找到可下载文件时的原因（给用户看）。</summary>
     public string? FailureReason { get; init; }
@@ -452,7 +458,8 @@ public static class ModDependencyResolver
     };
 
     /// <summary>
-    /// 给一个缺失依赖找一个可下载的文件。找不到返回一个带 <see cref="DependencyCandidate.FailureReason"/> 的对象。
+    /// 给一个缺失依赖找可下载的文件：同时查 Modrinth 与 CurseForge，
+    /// 两个平台互为备选（主链接下不动时自动换另一个）。找不到返回带 <see cref="DependencyCandidate.FailureReason"/> 的对象。
     /// </summary>
     public static async Task<DependencyCandidate> ResolveAsync(
         MissingDependency missing,
@@ -462,6 +469,47 @@ public static class ModDependencyResolver
     {
         var requiredBy = string.Join("、", missing.RequiredBy.Take(3));
 
+        var modrinthTask = ResolveFromModrinthAsync(missing, loader, gameVersion, requiredBy, ct);
+        Task<DependencyCandidate?> curseForgeTask;
+
+        if (CurseForgeApi.IsConfigured)
+        {
+            // CurseForge 在境外，单独给它一个短预算：Modrinth 已经成功时，
+            // 不让 CF 的偶发超时拖住整个依赖补全，只损失一个备选源。
+            using var cfCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cfCts.CancelAfter(TimeSpan.FromSeconds(10));
+            curseForgeTask = ResolveFromCurseForgeAsync(missing, loader, gameVersion, requiredBy, cfCts.Token);
+        }
+        else
+        {
+            curseForgeTask = Task.FromResult<DependencyCandidate?>(null);
+        }
+
+        var results = await Task.WhenAll(modrinthTask, curseForgeTask).ConfigureAwait(false);
+        var modrinth = results[0];
+        var curseForge = results[1];
+
+        if (modrinth is not null)
+        {
+            if (curseForge is not null)
+                modrinth.Alternatives.Add(curseForge);
+            return modrinth;
+        }
+
+        if (curseForge is not null)
+            return curseForge;
+
+        var hint = CurseForgeApi.IsConfigured
+            ? "在 Modrinth 和 CurseForge 上都没找到可下载的匹配文件（可能是自制库、纯服务端模组，或没有对应加载器/游戏版本的文件），请手动安装"
+            : "在 Modrinth 上没有找到可下载文件（当前版本未内置 CurseForge 密钥，无法同时查询），请手动安装";
+        return Fail(missing, requiredBy, hint);
+    }
+
+    /// <summary>从 Modrinth 解析候选文件。</summary>
+    private static async Task<DependencyCandidate?> ResolveFromModrinthAsync(
+        MissingDependency missing, ModLoaderKind loader, string? gameVersion,
+        string requiredBy, CancellationToken ct)
+    {
         string? loaderTag = loader switch
         {
             ModLoaderKind.Fabric => "fabric",
@@ -487,17 +535,18 @@ public static class ModDependencyResolver
             }
 
             if (project is null)
-                return Fail(missing, requiredBy, "在 Modrinth 上没有找到这个模组（可能是自制库或纯服务端模组），请手动安装");
+                return null;
 
             var key = project.ProjectId.Length > 0 ? project.ProjectId : project.Slug;
             var versions = await ModrinthApi.GetProjectVersionsAsync(key, loaderTag, gameVersion, ct);
             if (versions.Count == 0)
             {
-                // 退一步：不筛加载器 / 版本再试一次，至少告诉用户项目存在
+                // 退一步：不筛加载器 / 版本再试一次
                 versions = await ModrinthApi.GetProjectVersionsAsync(key, null, null, ct);
-                if (versions.Count == 0)
-                    return Fail(missing, requiredBy, $"Modrinth 上「{project.Title}」没有可用版本");
             }
+
+            if (versions.Count == 0)
+                return null;
 
             var version = versions.FirstOrDefault(v =>
                               string.IsNullOrWhiteSpace(gameVersion) || v.GameVersions.Contains(gameVersion))
@@ -505,7 +554,7 @@ public static class ModDependencyResolver
 
             var file = version.PrimaryFile;
             if (file is null || string.IsNullOrWhiteSpace(file.Url))
-                return Fail(missing, requiredBy, $"「{project.Title}」的版本里没有可下载文件");
+                return null;
 
             return new DependencyCandidate
             {
@@ -514,6 +563,7 @@ public static class ModDependencyResolver
                 Slug = project.Slug,
                 Title = project.Title,
                 VersionNumber = version.VersionNumber,
+                Source = "Modrinth",
                 FileName = string.IsNullOrWhiteSpace(file.FileName) ? $"{project.Slug}.jar" : file.FileName,
                 Url = file.Url,
                 Sha1 = file.Sha1,
@@ -526,9 +576,167 @@ public static class ModDependencyResolver
         }
         catch (Exception ex)
         {
-            Serilog.Log.Debug(ex, "解析依赖失败：{Id}", missing.ModId);
-            return Fail(missing, requiredBy, "查询 Modrinth 时出错：" + ex.Message);
+            Serilog.Log.Debug(ex, "从 Modrinth 解析依赖失败：{Id}", missing.ModId);
+            return null;
         }
+    }
+
+    /// <summary>从 CurseForge 解析候选文件：按 mod id / 标题搜项目，再挑匹配版本与下载地址。</summary>
+    private static async Task<DependencyCandidate?> ResolveFromCurseForgeAsync(
+        MissingDependency missing, ModLoaderKind loader, string? gameVersion,
+        string requiredBy, CancellationToken ct)
+    {
+        try
+        {
+            var queries = new List<string>();
+            void AddQuery(string? text)
+            {
+                if (!string.IsNullOrWhiteSpace(text) && !queries.Any(q =>
+                        string.Equals(q, text.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    queries.Add(text.Trim());
+            }
+            AddQuery(missing.ModId);
+            AddQuery(missing.Title);
+            AddQuery(ModMetadataReader.NormalizeId(missing.ModId));
+
+            CfMod? mod = null;
+            foreach (var query in queries)
+            {
+                var page = await CurseForgeApi.SearchAsync(
+                    CurseForgeApi.ClassMods, query, gameVersion, loader, pageSize: 10,
+                    cancellationToken: ct).ConfigureAwait(false);
+                mod = PickCurseForgeMod(page.Mods, missing.ModId, missing.Title);
+                if (mod is not null)
+                    break;
+
+                // 带游戏版本 + 加载器筛不出来时，放宽版本条件再搜一次
+                page = await CurseForgeApi.SearchAsync(
+                    CurseForgeApi.ClassMods, query, null, null, pageSize: 10,
+                    cancellationToken: ct).ConfigureAwait(false);
+                mod = PickCurseForgeMod(page.Mods, missing.ModId, missing.Title);
+                if (mod is not null)
+                    break;
+            }
+
+            if (mod is null)
+                return null;
+
+            var files = await CurseForgeApi.GetFilesAsync(
+                mod.Id, gameVersion, loader, maxPages: 2, cancellationToken: ct).ConfigureAwait(false);
+            var file = PickCurseForgeFile(files, gameVersion, loader);
+            if (file is null)
+            {
+                files = await CurseForgeApi.GetFilesAsync(
+                    mod.Id, null, null, maxPages: 2, cancellationToken: ct).ConfigureAwait(false);
+                file = PickCurseForgeFile(files, gameVersion, loader);
+            }
+
+            if (file is null)
+                return null;
+
+            var url = file.DownloadUrl;
+            if (string.IsNullOrWhiteSpace(url))
+                url = await CurseForgeApi.GetDownloadUrlAsync(mod.Id, file.Id, ct).ConfigureAwait(false);
+
+            if (string.IsNullOrWhiteSpace(url))
+                return null;
+
+            var title = string.IsNullOrWhiteSpace(mod.Name) ? (string.IsNullOrWhiteSpace(mod.Slug) ? missing.ModId : mod.Slug) : mod.Name;
+            return new DependencyCandidate
+            {
+                ModId = missing.ModId,
+                RequiredBy = requiredBy,
+                Slug = string.IsNullOrWhiteSpace(mod.Slug) ? title : mod.Slug,
+                Title = title,
+                VersionNumber = string.IsNullOrWhiteSpace(file.DisplayName) ? file.FileName : file.DisplayName,
+                Source = "CurseForge",
+                FileName = string.IsNullOrWhiteSpace(file.FileName) ? $"{mod.Slug}.jar" : file.FileName,
+                Url = url,
+                Sha1 = file.Sha1 ?? string.Empty,
+                Size = file.FileLength,
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "从 CurseForge 解析依赖失败：{Id}", missing.ModId);
+            return null;
+        }
+    }
+
+    /// <summary>挑最像目标 mod id 的项目：归一化精确匹配优先，其次看标题/热度。</summary>
+    private static CfMod? PickCurseForgeMod(IReadOnlyList<CfMod> mods, string modId, string? title)
+    {
+        if (mods.Count == 0)
+            return null;
+
+        var key = ModMetadataReader.NormalizeId(modId);
+        var titleKey = ModMetadataReader.NormalizeId(title ?? string.Empty);
+
+        var exact = mods.FirstOrDefault(m =>
+            ModMetadataReader.NormalizeId(m.Slug) == key
+            || ModMetadataReader.NormalizeId(m.Name) == key
+            || (titleKey.Length > 0 && ModMetadataReader.NormalizeId(m.Name) == titleKey));
+        if (exact is not null)
+            return exact;
+
+        // 次优：slug / 名称包含目标 id（很多依赖在 CurseForge 上带后缀，如 xxx-library）
+        var partial = mods.FirstOrDefault(m =>
+            key.Length > 0 && (ModMetadataReader.NormalizeId(m.Slug).Contains(key)
+                               || ModMetadataReader.NormalizeId(m.Name).Contains(key)));
+        return partial ?? mods.OrderByDescending(m => m.DownloadCount).First();
+    }
+
+    /// <summary>挑客户端可用的正式版文件；优先游戏版本与加载器都对得上的。</summary>
+    private static CfFile? PickCurseForgeFile(
+        IReadOnlyList<CfFile> files, string? gameVersion, ModLoaderKind loader)
+    {
+        var candidates = files.Where(f =>
+        {
+            if (string.IsNullOrWhiteSpace(f.FileName))
+                return false;
+
+            // 明显的专用服务端 / 源码包不当客户端依赖装
+            var name = f.FileName;
+            if (name.Contains("server", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("sources", StringComparison.OrdinalIgnoreCase)
+                || name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var (_, loaders) = CurseForgeApi.SplitGameVersions(f.GameVersions);
+            if (loaders.Count > 0 && loader is not ModLoaderKind.Vanilla and not ModLoaderKind.Unknown)
+            {
+                var want = loader == ModLoaderKind.Fabric ? "fabric"
+                    : loader == ModLoaderKind.Quilt ? "quilt"
+                    : loader == ModLoaderKind.Forge ? "forge"
+                    : loader == ModLoaderKind.NeoForge ? "neoforge"
+                    : loader == ModLoaderKind.LiteLoader ? "liteloader"
+                    : string.Empty;
+
+                if (want.Length > 0 && !loaders.Contains(want, StringComparer.OrdinalIgnoreCase)
+                    && !(loader == ModLoaderKind.NeoForge && loaders.Contains("forge", StringComparer.OrdinalIgnoreCase))
+                    && !(loader == ModLoaderKind.Quilt && loaders.Contains("fabric", StringComparer.OrdinalIgnoreCase)))
+                    return false;
+            }
+
+            return true;
+        }).ToList();
+
+        if (candidates.Count == 0)
+            return null;
+
+        var withVersion = string.IsNullOrWhiteSpace(gameVersion)
+            ? candidates
+            : candidates.Where(f => f.GameVersions.Contains(gameVersion, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (withVersion.Count == 0)
+            withVersion = candidates;
+
+        return withVersion.OrderByDescending(f => f.ReleaseType == 1 ? 1 : 0)
+            .ThenByDescending(f => f.FileDate ?? DateTimeOffset.MinValue)
+            .FirstOrDefault();
     }
 
     /// <summary>批量解析（顺序执行，避免触发 Modrinth 限流）。</summary>

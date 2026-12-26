@@ -27,13 +27,132 @@ public static class StunClient
     private const ushort XorMappedAddress = 0x0020;
     private const ushort MappedAddress = 0x0001;
 
-    /// <summary>公共 STUN 服务器（会解析域名；都失败就返回 null，不影响纯内网打洞）。</summary>
+    /// <summary>
+    /// 公共 STUN 服务器。全部实测可返回 XOR-MAPPED-ADDRESS；多节点并发查询
+    /// 既能绕开单个节点被运营商丢包，也能靠「同一 socket 映射端口是否一致」
+    /// 判断本机是不是对称 NAT。
+    /// </summary>
     private static readonly (string Host, int Port)[] Servers =
     {
         ("stun.l.google.com", 19302),
         ("stun.cloudflare.com", 3478),
-        ("stun.mixvoip.com", 3478),
+        ("stun.nextcloud.com", 3478),
+        ("stun1.l.google.com", 19302),
+        ("stun2.l.google.com", 19302),
     };
+
+    /// <summary>STUN 探测结果：映射候选 + NAT 类型线索。</summary>
+    public sealed record StunProbeResult(
+        IReadOnlyList<string> Mappings,
+        bool IsSymmetric,
+        bool IsCgnat)
+    {
+        public string? Primary => Mappings.Count > 0 ? Mappings[0] : null;
+    }
+
+    /// <summary>
+    /// 用指定（已绑定、未 connect）的 UDP socket 并发探测多个 STUN 节点。
+    /// 同一 socket 只有一个接收口，但每个请求带独立 transaction id，
+    /// 接收循环按 id 分拣响应，一个 RTT 就能拿齐所有映射。
+    /// </summary>
+    public static async Task<StunProbeResult> ProbeOnSocketAsync(
+        Socket socket, CancellationToken ct, TimeSpan? timeout = null)
+    {
+        var budget = timeout ?? TimeSpan.FromSeconds(3.5);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(budget);
+
+        var pending = new HashSet<string>(StringComparer.Ordinal);
+        var requests = new List<byte[]>();
+
+        foreach (var (host, port) in Servers)
+        {
+            if (cts.IsCancellationRequested)
+                break;
+
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(host).ConfigureAwait(false);
+                var ip = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
+                if (ip is null)
+                    continue;
+
+                var packet = BuildRequest();
+                await socket.SendToAsync(packet, SocketFlags.None, new IPEndPoint(ip, port), cts.Token)
+                    .ConfigureAwait(false);
+                requests.Add(packet);
+                pending.Add(TxIdHex(packet));
+            }
+            catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException)
+            {
+                // 单个节点解析/发送失败不影响其他节点
+            }
+        }
+
+        var found = new List<string>();
+        if (requests.Count == 0)
+            return new StunProbeResult(found, false, false);
+
+        var buffer = new byte[512];
+        var remote = (EndPoint)new IPEndPoint(IPAddress.Any, 0);
+
+        while (pending.Count > 0 && !cts.IsCancellationRequested)
+        {
+            try
+            {
+                var received = await socket.ReceiveFromAsync(buffer, SocketFlags.None, remote, cts.Token)
+                    .ConfigureAwait(false);
+                if (received.ReceivedBytes < 20)
+                    continue;
+
+                if (!pending.Remove(TxIdHex(buffer)))
+                    continue;
+
+                var mapping = Parse(buffer, received.ReceivedBytes);
+                if (!string.IsNullOrEmpty(mapping) && !found.Contains(mapping, StringComparer.Ordinal))
+                    found.Add(mapping);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                continue;
+            }
+            catch (Exception ex) when (ex is SocketException or IOException)
+            {
+                // 个别 STUN 节点回 ICMP 不可达，不影响已收到的响应
+            }
+        }
+
+        var distinctPorts = found.Select(m => m[(m.LastIndexOf(':') + 1)..])
+            .Distinct(StringComparer.Ordinal).Count();
+        var isSymmetric = distinctPorts > 1;
+        var isCgnat = found.Any(m => IsPrivateMapping(m.Split(':')[0]));
+        return new StunProbeResult(found, isSymmetric, isCgnat);
+    }
+
+    private static string TxIdHex(byte[] packet)
+        => Convert.ToHexString(packet.AsSpan(8, 12));
+
+    /// <summary>100.64.0.0/10 是运营商级 NAT 的标志，此外还包括常见私网段。</summary>
+    private static bool IsPrivateMapping(string ipText)
+    {
+        if (!IPAddress.TryParse(ipText, out var address))
+            return true;
+
+        var b = address.GetAddressBytes();
+        if (b.Length != 4)
+            return true;
+
+        return b[0] == 10
+               || b[0] == 127
+               || (b[0] == 172 && b[1] is >= 16 and <= 31)
+               || (b[0] == 192 && b[1] == 168)
+               || (b[0] == 100 && b[1] is >= 64 and <= 127)
+               || b[0] is >= 224;
+    }
 
     /// <summary>
     /// 用指定（已绑定、未 connect）的 UDP socket 查公网映射。
@@ -43,21 +162,8 @@ public static class StunClient
     public static async Task<string?> QueryOnSocketAsync(
         Socket socket, CancellationToken ct, TimeSpan? timeout = null)
     {
-        var budget = timeout ?? TimeSpan.FromSeconds(3);
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(budget);
-
-        // 顺序尝试：一个 socket 只有一个接收口，并发查询会互相抢读响应。
-        foreach (var (host, port) in Servers)
-        {
-            if (cts.IsCancellationRequested)
-                break;
-
-            var found = await QueryOneOnSocketAsync(socket, host, port, cts.Token).ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(found))
-                return found;
-        }
-        return null;
+        var result = await ProbeOnSocketAsync(socket, ct, timeout).ConfigureAwait(false);
+        return result.Primary;
     }
 
     /// <summary>自建 socket 查询（供独立使用；打洞场景请用 <see cref="QueryOnSocketAsync"/>）。</summary>
@@ -66,47 +172,6 @@ public static class StunClient
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         socket.Bind(new IPEndPoint(IPAddress.Any, 0));
         return await QueryOnSocketAsync(socket, ct, timeout).ConfigureAwait(false);
-    }
-
-    private static async Task<string?> QueryOneOnSocketAsync(
-        Socket socket, string host, int port, CancellationToken ct)
-    {
-        var buffer = new byte[512];
-        var remote = (EndPoint)new IPEndPoint(IPAddress.Any, 0);
-
-        try
-        {
-            var addresses = await Dns.GetHostAddressesAsync(host).ConfigureAwait(false);
-            var ip = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
-            if (ip is null)
-                return null;
-
-            var target = new IPEndPoint(ip, port);
-            var request = BuildRequest();
-            await socket.SendToAsync(request, SocketFlags.None, target, ct).ConfigureAwait(false);
-
-            // 注意：多个并发查询共用一个 socket，收到的包可能属于别的请求；
-            // 这里只认 transaction id 匹配的响应，其余丢掉继续收。
-            var txId = request.AsSpan(8, 12).ToArray();
-
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(2));
-
-            while (true)
-            {
-                var received = await socket.ReceiveFromAsync(buffer, SocketFlags.None, remote, timeout.Token)
-                    .ConfigureAwait(false);
-                if (received.ReceivedBytes >= 20
-                    && buffer.AsSpan(8, 12).SequenceEqual(txId))
-                {
-                    return Parse(buffer, received.ReceivedBytes);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException)
-        {
-            return null;
-        }
     }
 
     private static byte[] BuildRequest()

@@ -15,14 +15,17 @@ namespace VibrancyLink;
 /// </summary>
 public sealed class UdpPunchTunnel : IAsyncDisposable
 {
-    private const int HelloIntervalMs = 100;
+    private const int HelloIntervalMs = 70;
     private const int FanoutIntervalMs = 250;
+    private const int RefreshIntervalMs = 4000;
     private const int PostEstablishRecvTimeoutMs = 200;
     private const int MaxDatagramSize = 1600;
 
     private readonly Socket _udp = new(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
     private readonly VRoomCode _room;
     private readonly bool _isHost;
+    private readonly IPEndPoint _localEndPoint;
+    private readonly HashSet<IPEndPoint> _selfEndPoints;
     private IReadOnlyList<IPEndPoint> _candidates = Array.Empty<IPEndPoint>();
 
     private TunnelCrypto? _crypto;
@@ -50,6 +53,12 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
         _isHost = isHost;
 
         _udp.Bind(new IPEndPoint(IPAddress.Any, 0));
+        _localEndPoint = (IPEndPoint)_udp.LocalEndPoint!;
+        // 两端都在 192.168.1.x / 192.168.0.x 这类常见网段时，对端局域网候选
+        // 很可能正好指到本机自己；不排除就会把自发的 HELLO 当成对方，锁死握手。
+        _selfEndPoints = new HashSet<IPEndPoint>(Candidates.GetLocal(_localEndPoint.Port)
+            .Select(text => IPEndPoint.TryParse(text, out var ep) ? ep : null)
+            .Where(ep => ep is not null)!);
         _udp.EnableBroadcast = false;
         // MC 区块/资源包是突发大流量：放大 socket 缓冲，避免瞬时拥塞丢包触发 ARQ 重传
         _udp.SendBufferSize = 512 * 1024;
@@ -105,16 +114,16 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
     {
         try
         {
-            var localPort = ((IPEndPoint)_udp.LocalEndPoint!).Port;
+            var localPort = _localEndPoint.Port;
             var current = Candidates.GetLocal(localPort).ToList();
 
             // 路由器开端口与 STUN 用各自独立的 socket，可以并行，不拖慢启动
             var mappingTask = PortMapping.TryMapAsync(localPort, ct);
-            var stunTask = StunClient.QueryOnSocketAsync(_udp, ct);
+            var stunTask = StunClient.ProbeOnSocketAsync(_udp, ct);
             await Task.WhenAll(mappingTask, stunTask).ConfigureAwait(false);
 
             var mapping = mappingTask.Result;
-            var publicMapping = stunTask.Result;
+            _stunResult = stunTask.Result;
 
             if (mapping is not null)
             {
@@ -124,11 +133,14 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
                     current.Add(fixedEntry);
             }
 
-            if (!string.IsNullOrEmpty(publicMapping) && !current.Contains(publicMapping))
-                current.Add(publicMapping);
+            foreach (var publicMapping in _stunResult.Mappings)
+            {
+                if (!string.IsNullOrEmpty(publicMapping) && !current.Contains(publicMapping))
+                    current.Add(publicMapping);
+            }
 
             _publicCandidates = current;
-            return mapping is not null || !string.IsNullOrEmpty(publicMapping);
+            return mapping is not null || _stunResult.Primary is not null;
         }
         catch
         {
@@ -136,11 +148,75 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 只刷新 STUN 映射（不重做路由器端口映射），用于等待对方和打洞阶段保活。
+    /// 运营商 CGNAT/家用路由器的 UDP 映射常在 30 秒后回收，映射一过期，
+    /// 对方发到旧端口的 HELLO 就全丢了，表现为「一直打洞超时」。
+    /// </summary>
+    public async Task RefreshNatAsync(CancellationToken ct)
+    {
+        try
+        {
+            var localPort = _localEndPoint.Port;
+            var result = await StunClient.ProbeOnSocketAsync(_udp, ct, TimeSpan.FromSeconds(1.4))
+                .ConfigureAwait(false);
+            if (result.Primary is null)
+                return;
+
+            _stunResult = result;
+            var current = (_publicCandidates ?? Candidates.GetLocal(localPort)).ToList();
+            foreach (var mapping in result.Mappings)
+            {
+                if (!current.Contains(mapping))
+                    current.Add(mapping);
+            }
+
+            if (_portMapping is not null)
+            {
+                var fixedEntry = $"{_portMapping.ExternalIp}:{_portMapping.ExternalPort}";
+                if (!current.Contains(fixedEntry))
+                    current.Add(fixedEntry);
+            }
+
+            _publicCandidates = current;
+        }
+        catch
+        {
+            // 刷新失败不影响已有候选，下一轮再试
+        }
+    }
+
     private IReadOnlyList<string>? _publicCandidates;
     private PortMappingInfo? _portMapping;
+    private StunClient.StunProbeResult? _stunResult;
 
     /// <summary>路由器自动开端口的方式（NAT-PMP / UPnP）；null 表示没开成。</summary>
     public string? PortMappingMethod => _portMapping?.Method;
+
+    /// <summary>给日志用的网络诊断摘要（公网映射、对称 NAT / CGNAT 线索）。</summary>
+    public string NatSummary
+    {
+        get
+        {
+            var stun = _stunResult;
+            var mapping = stun?.Primary ?? "无";
+            var flags = new List<string>();
+            if (stun?.IsSymmetric == true) flags.Add("对称NAT");
+            if (stun?.IsCgnat == true) flags.Add("运营商内网");
+            if (_portMapping is not null) flags.Add($"已开端口({_portMapping.Method})");
+            return $"公网映射 {mapping}" + (flags.Count > 0 ? $"，{string.Join("、", flags)}" : "");
+        }
+    }
+
+    /// <summary>对方上线后候选有更新时追加（不会覆盖已学到的真实源端口）。</summary>
+    public void UpdateCandidates(IEnumerable<IPEndPoint> candidates)
+    {
+        lock (_peerGate)
+        {
+            foreach (var candidate in candidates)
+                AddPeerCandidateLocked(candidate);
+        }
+    }
 
     /// <summary>打通后的可靠流。</summary>
     public ReliableStream Stream => _stream!;
@@ -162,6 +238,10 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
     public async Task<ReliableStream> PunchAsync(
         IReadOnlyList<IPEndPoint> candidates, TimeSpan timeout, CancellationToken ct)
     {
+        // 等对方上线可能已经过了一两分钟，打洞前先把自己的 NAT 映射刷新一遍，
+        // 保证发出的 HELLO 源端口就是上报给对方的地址。
+        await RefreshNatAsync(ct).ConfigureAwait(false);
+
         _candidates = candidates.Count > 0 ? candidates : _candidates;
         lock (_peerGate)
         {
@@ -192,6 +272,7 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
         var deadline = Environment.TickCount64 + (long)punchTimeout.TotalMilliseconds;
         var lastHello = 0L;
         var lastAuth = 0L;
+        var lastRefresh = Environment.TickCount64;
 
         var buffer = new byte[MaxDatagramSize];
         var remote = (EndPoint)new IPEndPoint(IPAddress.Any, 0);
@@ -210,11 +291,19 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
 
                     // HELLO 要一直发到握手完成：一旦收到对方 HELLO 就停发，
                     // 若对方那侧丢了包就会永远卡在「等 nonce」直到打洞超时（NAT3 常见）。
+                    // 打洞期间定期刷新 NAT 映射，防止映射超时导致对方回包进不来。
+                    // 必须在 ReceiveFromAsync 之外同步 await：同一个 socket 不能并发收两路。
+                    if (now - lastRefresh >= RefreshIntervalMs)
+                    {
+                        lastRefresh = now;
+                        await RefreshNatAsync(ct).ConfigureAwait(false);
+                    }
+
                     if (now - lastHello >= HelloIntervalMs)
                     {
                         lastHello = now;
                         var hello = TunnelHandshake.BuildHello(_localNonce);
-                        foreach (var candidate in _candidates)
+                        foreach (var candidate in HelloTargets())
                             await SafeSendToAsync(hello, candidate, ct).ConfigureAwait(false);
                     }
 
@@ -303,16 +392,43 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
             _established.TrySetException(new PunchException("打洞中断。"));
     }
 
+    /// <summary>HELLO 扇出目标：对方上报的候选 + 已学到的真实来源端点（去重）。</summary>
+    private List<IPEndPoint> HelloTargets()
+    {
+        var list = new List<IPEndPoint>(_candidates);
+        lock (_peerGate)
+        {
+            foreach (var candidate in _peerCandidates)
+            {
+                if (!list.Contains(candidate))
+                    list.Add(candidate);
+            }
+        }
+        return list;
+    }
+
+    private bool IsSelfEndpoint(IPEndPoint endpoint) => _selfEndPoints.Contains(endpoint);
+
     private void HandleHandshake(ReadOnlySpan<byte> packet, IPEndPoint from)
     {
+        // 同网段候选撞车时，本机可能收到自己发出的 HELLO/AUTH；
+        // 一旦把自己的 nonce 当成对方的，真正对端发来的所有包都会被当陌生人丢掉。
+        if (IsSelfEndpoint(from))
+            return;
+
         if (TunnelHandshake.TryReadHello(packet, out var nonce))
         {
+            if (nonce.AsSpan().SequenceEqual(_localNonce))
+                return;   // 自己发出的 HELLO（经本机/路由器回环）
+
             if (_remoteNonce is not null && !nonce.AsSpan().SequenceEqual(_remoteNonce))
-                return;   // 陌生的第三次方，忽略
+                return;   // 陌生的第三方，忽略
 
             _remoteNonce ??= nonce;
-            if (Peer is null)
-                UpdatePeer(from);
+            // 关键：对称 NAT / CGNAT 下，对方发 HELLO 时的真实源端口与它上报的
+            // STUN 映射端口往往不同。必须每次都把真实来源设为主端点并纳入候选池，
+            // 否则 AUTH 只会发往旧的 STUN 端口，双方永远收不到校验包。
+            UpdatePeer(from);
             return;
         }
 

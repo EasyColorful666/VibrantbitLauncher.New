@@ -119,6 +119,7 @@ public sealed class VibrancyLinkService : IDisposable
         };
         _room.Disconnected += OnTunnelDisconnected;
         _room.Faulted += ex => Serilog.Log.Warning(ex, "P2P 隧道收发环异常");
+        _room.Diagnostics += text => Serilog.Log.Information("P2P 打洞诊断：{Text}", text);
 
         // 常驻转发循环：隧道/端口来来去去都不关服务，一直等对方再连
         _sessionLoop = Task.Run(
