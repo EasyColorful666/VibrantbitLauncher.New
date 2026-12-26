@@ -313,6 +313,26 @@ public sealed class ModDetailPage : ShellPage
         if (versions.Count == 0)
             return "这个项目还没有发布任何文件";
 
+        // 一次批量取所有必需依赖的项目名，卡片上直接显示「必需依赖：Fabric API、Cloth Config」，
+        // 而不是一串看不懂的 project id；联网失败时退回 id 显示，不影响文件列表。
+        var depProjects = new Dictionary<string, ModrinthApi.ProjectInfo>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var depIds = versions.SelectMany(v => v.Dependencies)
+                .Where(d => d.IsRequired && !string.IsNullOrWhiteSpace(d.ProjectId))
+                .Select(d => d.ProjectId)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (depIds.Count > 0)
+                foreach (var kv in await ModrinthApi.GetProjectsAsync(depIds))
+                    depProjects[kv.Key] = kv.Value;
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "资源详情页：查询依赖项目名称失败，改用项目 id 显示");
+        }
+
         foreach (var version in versions)
         {
             var file = version.PrimaryFile;
@@ -328,6 +348,7 @@ public sealed class ModDetailPage : ShellPage
                 Sha1 = string.IsNullOrWhiteSpace(file.Sha1) ? null : file.Sha1,
                 RequiredLoaders = version.Loaders,
                 GameVersions = version.GameVersions,
+                RequiredDependencies = version.Dependencies.Where(d => d.IsRequired).ToList(),
 
                 // 加载器标注：只有模组需要（整合包也要，因为装它要选对加载器）
                 LoaderHint = RequiresLoaderMatch
@@ -340,6 +361,7 @@ public sealed class ModDetailPage : ShellPage
             };
 
             ApplyVersionHint(entry);
+            ApplyDependencyHint(entry, depProjects);
             _all.Add(entry);
         }
 
@@ -473,6 +495,29 @@ public sealed class ModDetailPage : ShellPage
             : "游戏版本：" + string.Join(" / ", versions.Take(3)) + $" 等 {versions.Count} 个";
 
         item.VersionTooltip = $"支持的游戏版本（共 {versions.Count} 个）：" + string.Join("、", versions);
+    }
+
+    /// <summary>把 Modrinth 声明的必需依赖压成卡片上的一行可读名字。</summary>
+    private static void ApplyDependencyHint(
+        ModFileEntry item, IReadOnlyDictionary<string, ModrinthApi.ProjectInfo> projects)
+    {
+        if (item.RequiredDependencies.Count == 0)
+        {
+            item.ShowDependencyHint = false;
+            return;
+        }
+
+        var names = item.RequiredDependencies
+            .Select(d => projects.TryGetValue(d.ProjectId, out var info) && !string.IsNullOrWhiteSpace(info.Title)
+                ? info.Title
+                : (string.IsNullOrWhiteSpace(d.ProjectId) ? "未知依赖" : d.ProjectId))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        item.ShowDependencyHint = true;
+        item.DependencyHint = $"必需依赖：{string.Join("、", names.Take(3))}"
+            + (names.Count > 3 ? $" 等 {names.Count} 个" : string.Empty);
+        item.DependencyTooltip = "必需依赖：" + string.Join("、", names);
     }
 
     /// <summary>
@@ -680,7 +725,7 @@ public sealed class ModDetailPage : ShellPage
     /// 「添加到实例」：直接下到所选实例的对应目录，不弹保存对话框。
     /// 落点由「版本隔离」决定：开启 → versions/&lt;版本&gt;/mods，关闭 → .minecraft/mods。
     /// </summary>
-    private async Task AddToInstanceAsync(ModFileEntry entry)
+    private async Task AddToInstanceAsync(ModFileEntry entry, bool? installDependencies = null)
     {
         if (!await EnsureDownloadUrlAsync(entry))
         {
@@ -716,6 +761,39 @@ public sealed class ModDetailPage : ShellPage
             return;
         }
 
+        // 算一遍必需依赖：已装齐就不打扰，缺了才弹确认，避免「装完打不开游戏」。
+        ModDependencyPlan? depPlan = null;
+        if (_projectType == ModrinthSearchService.TypeMod && entry.RequiredDependencies.Count > 0)
+        {
+            try
+            {
+                depPlan = await ModDependencyInstaller.PlanAsync(instance.Id, entry.RequiredDependencies);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Debug(ex, "计算模组必需依赖失败");
+            }
+        }
+
+        if (depPlan is { Missing.Count: > 0 } && installDependencies is null)
+        {
+            var names = string.Join("、", depPlan.Missing.Select(d =>
+                string.IsNullOrWhiteSpace(d.Title) ? d.ModId : d.Title).Take(4));
+            var extra = depPlan.Missing.Count > 4 ? $" 等 {depPlan.Missing.Count} 个" : string.Empty;
+            var unresolved = depPlan.Unresolved.Count > 0
+                ? $"\n另有 {depPlan.Unresolved.Count} 个依赖暂时找不到下载地址，需要手动安装。"
+                : string.Empty;
+
+            Dialog.Show(
+                "检测到缺失依赖",
+                $"这个模组需要 {depPlan.Missing.Count} 个尚未安装的必需依赖：{names}{extra}。\n"
+                + $"选「自动补全依赖」会一并下载装进同一个实例；也可以只装本体。{unresolved}",
+                result => _ = AddToInstanceAsync(entry, result == DialogResult.Primary),
+                new DialogButton("只装本体", DialogResult.Cancel, ButtonKind.Standard),
+                new DialogButton("自动补全依赖", DialogResult.Primary, ButtonKind.Primary));
+            return;
+        }
+
         string targetPath;
         try
         {
@@ -739,11 +817,25 @@ public sealed class ModDetailPage : ShellPage
         {
             var shown = GameInstanceHelper.DescribeInstanceFolder(instance.Id, _instanceSubfolder);
 
-            await DownloadFileAsync(
+            var ok = await DownloadFileAsync(
                 entry,
                 targetPath,
                 entry.Name,
                 $"已添加到 {instance.Id}：{shown}/{Path.GetFileName(targetPath)}");
+
+            if (ok && installDependencies == true && depPlan is not null)
+            {
+                AppServices.Notifications?.Show("正在补全必需依赖…", "自动补全依赖", NotificationSeverity.Informational);
+                var (installed, failures) = await ModDependencyInstaller.InstallAsync(
+                    depPlan, name => AppServices.Notifications?.Show(name, "自动补全依赖", NotificationSeverity.Informational));
+
+                if (failures.Count == 0)
+                    AppServices.Notifications?.Success($"已补全 {installed} 个必需依赖", "自动补全依赖");
+                else
+                    AppServices.Notifications?.Warning(
+                        $"补全了 {installed} 个依赖，{failures.Count} 个失败：{string.Join("；", failures.Take(2))}",
+                        "自动补全依赖");
+            }
         }
         finally
         {

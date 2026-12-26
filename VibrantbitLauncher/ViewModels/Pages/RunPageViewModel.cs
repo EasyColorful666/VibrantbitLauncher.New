@@ -787,39 +787,65 @@ namespace VibrantbitLauncher.ViewModels.Pages
         }
 
         private int refreshing;
-        private int javaScanning;
+        private readonly object javaScanLock = new();
+        private Task? javaScanTask;
+
+        /// <summary>
+        /// 每次启动软件时先检测一次 Java，填充启动页 / 设置页的 Java 列表与扫描缓存。
+        ///
+        /// <para>
+        /// 后台跑，不阻塞首屏；点「启动游戏」时会等这次扫描结束再判断是否要自动下载 Java，
+        /// 避免「刚打开软件、列表还没填上」被当成没装 Java 而重复安装一份。
+        /// </para>
+        /// </summary>
+        public Task WarmUpJavaAsync() => StartJavaScan(forceRescan: true);
+
+        /// <summary>显式重新检测（丢掉缓存，认出刚装好的 JDK）。</summary>
+        public void RescanJava()
+        {
+            JavaHelper.InvalidateScanCache();
+            _ = StartJavaScan(forceRescan: true);
+        }
+
+        /// <summary>等待进行中的 Java 扫描完成；没有在跑就直接拉起一次（命中缓存几乎零耗时）。</summary>
+        private Task EnsureJavaScannedAsync() => StartJavaScan();
 
         /// <summary>
         /// 后台扫一遍 Java 并刷新快捷设置的下拉框。
         ///
         /// <para>
+        /// 幂等：同一时刻只跑一次，后来者直接等待同一个 <see cref="Task"/>。
         /// <see cref="RebuildJavaListsAsync"/> 以前只被 <see cref="LoadAsync"/>（没有任何调用方）、
         /// 设置页和「启动游戏」触发 —— 启动器每次打开后启动页的 Java 列表都是空的，
-        /// 表现就是「每次启动都不检测 Java」。这里在页面显示 / 刷新时随手拉起一次，
-        /// 命中 <see cref="JavaHelper"/> 的进程内缓存时几乎零耗时，已有扫描在跑则直接忽略。
+        /// 表现就是「每次启动都不检测 Java」。现在启动阶段先预热一次，页面显示 / 刷新时
+        /// 命中 <see cref="JavaHelper"/> 的进程内缓存时几乎零耗时。
         /// </para>
         /// </summary>
-        private void StartJavaScan()
+        private Task StartJavaScan(bool forceRescan = false)
         {
-            if (Interlocked.CompareExchange(ref javaScanning, 1, 0) != 0)
-                return;
-
-            Task.Run(async () =>
+            lock (javaScanLock)
             {
-                try
+                if (javaScanTask is { IsCompleted: false })
+                    return javaScanTask;
+
+                javaScanTask = Task.Run(async () =>
                 {
-                    await RebuildJavaListsAsync().ConfigureAwait(false);
-                    PublishJavaLists();
-                }
-                catch (Exception ex)
-                {
-                    Serilog.Log.Debug(ex, "后台扫描 Java 失败");
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref javaScanning, 0);
-                }
-            });
+                    try
+                    {
+                        if (forceRescan)
+                            JavaHelper.InvalidateScanCache();
+
+                        await RebuildJavaListsAsync().ConfigureAwait(false);
+                        PublishJavaLists();
+                    }
+                    catch (Exception ex)
+                    {
+                        Serilog.Log.Debug(ex, "后台扫描 Java 失败");
+                    }
+                });
+
+                return javaScanTask;
+            }
         }
 
         private void Refresh()
@@ -986,7 +1012,8 @@ namespace VibrantbitLauncher.ViewModels.Pages
                     try
                     {
                         Diag("Refreshing Microsoft account token...");
-                        var authenticator = new MicrosoftAuthenticator("f4c1c237-e68f-4866-a998-82f0db041c55");
+                        // 旧 AppID 备份见 docs/Microsoft-AppID-backup.md（与 AccountPageViewModel 保持一致）
+                        var authenticator = new MicrosoftAuthenticator("cfe4f2b4-c447-4f87-bc87-a4ccdae73007");
                         var newProfile = await authenticator.RefreshAsync(msAccount);
                         MainWindowViewModel.MainModel.Account = newProfile;
                         SettingsService.SaveMicrosoftAccount(newProfile);
@@ -1027,7 +1054,19 @@ namespace VibrantbitLauncher.ViewModels.Pages
                     var requiredMajor = JavaRequirement.Resolve(mcFolder, McVersion);
                     Diag($"Required Java major: {requiredMajor}");
 
+                    // 软件刚打开、启动扫描还没跑完时，列表为空不等于机器上没装 Java。
+                    // 先等检测结束再匹配，避免把「还没扫完」当成「未安装」而重复下载。
+                    await EnsureJavaScannedAsync();
                     javaPath = PickMatchedJava(asyncJavas, requiredMajor);
+
+                    if (javaPath is null)
+                    {
+                        // 仍没匹配到时再强制重扫一次：用户可能是在软件打开期间自己装了 Java，
+                        // 缓存还是旧的。确认真的没有才走自动下载。
+                        JavaHelper.InvalidateScanCache();
+                        await StartJavaScan(forceRescan: true);
+                        javaPath = PickMatchedJava(asyncJavas, requiredMajor);
+                    }
 
                     if (javaPath is not null)
                     {
@@ -1068,41 +1107,52 @@ namespace VibrantbitLauncher.ViewModels.Pages
                     javaPath = fallback;
                 }
 
-                // 启动前完整性体检：client.jar / 资源索引 / 依赖库 / 资源对象。
-                // 缺东西时**不再抛异常**（原来是弹一句「缺少资源索引文件…请到下载中心重新安装该版本」），
-                // 改成打开「补全资源」窗口 —— 只补缺的那部分，并显示进度。
-                // 检查本身是几百上千次 File.Exists，丢线程池。
-                IntegrityReport? integrity = null;
+                // 启动前综合体检：游戏文件 / Java / 内存 / 模组依赖与冲突 / 磁盘空间。
+                // 有必须修复项时弹体检面板并停下；只有提醒时玩家可选「仍然启动」或「一键修复」。
+                PreflightReport? preflight = null;
                 try
                 {
-                    // 先给一句反馈：体检要查上千个文件，机械硬盘上能感觉到一两百毫秒，
-                    // 什么都不显示会让用户以为「点了启动没反应」。
-                    ShowInfo("正在检查游戏文件完整性…");
-                    integrity = await Task.Run(() => InstanceIntegrityChecker.Check(mcFolder, McVersion));
+                    ShowInfo("正在做启动前体检…");
+                    preflight = await Task.Run(
+                        () => PreflightCheckService.CheckAsync(McVersion, javaPath?.JavaVersion));
                 }
                 catch (Exception ex)
                 {
-                    Diag($"Integrity check failed: {ex.GetType().Name}: {ex.Message}");
+                    Diag($"Preflight check failed: {ex.GetType().Name}: {ex.Message}");
                 }
 
-                if (integrity is { IsHealthy: false })
+                if (preflight is { IsHealthy: false })
                 {
-                    Diag($"Integrity issues: {string.Join(" | ", integrity.Issues.Select(i => i.Title + " x" + i.Count))}");
+                    Diag($"Preflight issues: {string.Join(" | ", preflight.Issues.Select(i => i.Title + ": " + i.Detail))}");
                     lock (launchingVersions) { launchingVersions.Remove(McVersion); }
 
-                    ShowInfo($"{integrity.Summary()}，已打开「补全资源」窗口");
-                    try
-                    {
-                        AppServices.Shell?.ShowAssetRepair(integrity);
-                    }
-                    catch (Exception ex)
-                    {
-                        Diag($"Show repair window failed: {ex.Message}");
-                        ShowError($"无法打开补全资源窗口：{ex.Message}");
-                    }
-                    await Task.CompletedTask;
+                    ShowInfo($"{preflight.Summary()}，已打开「启动前体检」窗口");
 
-                    return;
+                    if (preflight.BlocksLaunch)
+                    {
+                        try { AppServices.Shell?.ShowPreflight(preflight, _ => { }); }
+                        catch (Exception ex) { Diag($"Show preflight window failed: {ex.Message}"); }
+                        return;
+                    }
+
+                    var proceedTcs = new TaskCompletionSource<bool>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (AppServices.Shell is null)
+                    {
+                        proceedTcs.TrySetResult(true);
+                    }
+                    else
+                    {
+                        try { AppServices.Shell.ShowPreflight(preflight, ok => proceedTcs.TrySetResult(ok)); }
+                        catch (Exception ex)
+                        {
+                            Diag($"Show preflight window failed: {ex.Message}");
+                            proceedTcs.TrySetResult(true);
+                        }
+                    }
+
+                    if (!await proceedTcs.Task)
+                        return;
                 }
 
                 // 启动前自动备份存档。

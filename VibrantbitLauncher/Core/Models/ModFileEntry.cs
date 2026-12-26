@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using VibrantbitLauncher.Services;
 
 namespace VibrantbitLauncher.Models;
 
@@ -69,6 +70,18 @@ public class ModFileEntry : INotifyPropertyChanged
 
     /// <summary>是否显示游戏版本那一行。</summary>
     public bool ShowVersionHint { get; set; }
+
+    /// <summary>Modrinth 为这个版本声明的必需依赖（只有模组有值）。</summary>
+    public List<ModrinthApi.VersionDependency> RequiredDependencies { get; init; } = new();
+
+    /// <summary>卡片上那句「必需依赖：A、B …」。</summary>
+    public string DependencyHint { get; set; } = string.Empty;
+
+    /// <summary>完整依赖名称列表（悬停提示）。</summary>
+    public string DependencyTooltip { get; set; } = string.Empty;
+
+    /// <summary>是否显示依赖那一行。</summary>
+    public bool ShowDependencyHint { get; set; }
 
     private bool _showInstallModpackButton;
 
