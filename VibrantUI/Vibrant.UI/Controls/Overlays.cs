@@ -52,6 +52,22 @@ public enum PopupIntro
 public class Popup : Element
 {
     private Element? _child;
+    private readonly ModalCloseButton _close;
+
+    public Popup()
+    {
+        _close = new ModalCloseButton();
+        _close.Parent = this;
+        _close.Click += () => Application.Current?.ClosePopup(this);
+    }
+
+    /// <summary>
+    /// 右上角关闭叉号。null = 自动：带遮罩的居中模态弹窗都显示（提示气泡 / 下拉菜单不显示）。
+    /// 显式设 true / false 可覆盖自动判断。
+    /// </summary>
+    public bool? ShowCloseButton { get; set; }
+
+    private bool CloseVisible => (ShowCloseButton ?? (Scrim is not null && Placement == Placement.Center)) && _child is not null;
 
     /// <summary>进场动画的时长（秒）。加上回弹，比"进场 250ms"多一点点。</summary>
     private const double IntroSeconds = 0.26;
@@ -102,7 +118,16 @@ public class Popup : Element
     internal void RaiseClosed() => Closed?.Invoke();
 
     protected override IEnumerable<Element> VisualChildren
-        => _child is null ? Array.Empty<Element>() : new[] { _child };
+    {
+        get
+        {
+            if (_child is not null)
+                yield return _child;
+
+            if (CloseVisible)
+                yield return _close;
+        }
+    }
 
     protected override Size MeasureCore(Size available)
     {
@@ -171,6 +196,17 @@ public class Popup : Element
         y = Math.Clamp(y, EdgePadding, Math.Max(EdgePadding, content.Height - childSize.Height - EdgePadding));
 
         _child.Arrange(new Rect(Math.Round(x), Math.Round(y), Math.Round(childSize.Width), Math.Round(childSize.Height)));
+
+        if (CloseVisible)
+        {
+            // 叉号压在卡片右上角（卡片本身有 14~28 内边距，不会盖住标题）
+            const double size = 28;
+            const double inset = 10;
+            _close.Arrange(new Rect(
+                Math.Round(x + childSize.Width - size - inset),
+                Math.Round(y + inset),
+                size, size));
+        }
     }
 
     protected override void RenderCore(RenderContext ctx)
@@ -212,6 +248,9 @@ public class Popup : Element
 
         _child.Render(ctx);
 
+        if (CloseVisible)
+            _close.Render(ctx);
+
         if (alpha < 1)
             ctx.Pop();
 
@@ -247,11 +286,21 @@ public class Popup : Element
         if (!IsVisible || !IsEnabled)
             return null;
 
+        var local = new Point(point.X - Bounds.X, point.Y - Bounds.Y);
+
+        // 叉号在 child 右上角，必须先于 child 命中，否则点击会被卡片吃掉
+        if (CloseVisible)
+        {
+            var closeHit = _close.HitTest(local);
+            if (closeHit is not null)
+                return closeHit;
+        }
+
         if (_child is not null)
         {
-            if (_child.Bounds.Contains(new Point(point.X - Bounds.X, point.Y - Bounds.Y)))
+            if (_child.Bounds.Contains(local))
             {
-                var hit = _child.HitTest(new Point(point.X - Bounds.X, point.Y - Bounds.Y));
+                var hit = _child.HitTest(local);
                 if (hit is not null)
                     return hit;
             }
@@ -280,6 +329,37 @@ public class Popup : Element
         }
 
         return alive;
+    }
+}
+
+/// <summary>模态弹窗右上角的关闭叉号。作为真实元素进命中树，点得到、悬停有反馈。</summary>
+internal sealed class ModalCloseButton : Button
+{
+    public ModalCloseButton()
+    {
+        Text = string.Empty;
+        Padding = new Thickness(0);
+        CornerRadius = 6;
+        Width = 28;
+        Height = 28;
+        ToolTip = "关闭";
+    }
+
+    protected override void RenderCore(RenderContext ctx)
+    {
+        var theme = Theme.Current;
+        var rect = new Rect(0, 0, Bounds.Width, Bounds.Height);
+        var hover = Hover * (1 - Press * 0.15);
+
+        if (hover > 0.01)
+            ctx.FillRoundRect(rect, CornerRadius, theme.SubtleHover.Fade(hover));
+
+        Icon.DrawStatic(
+            ctx,
+            "M5 5 L19 19 M19 5 L5 19",
+            rect.Inflate(-7),
+            Hover > 0.5 ? theme.TextPrimary : theme.TextSecondary.Fade(0.75 + hover * 0.25),
+            1.4);
     }
 }
 

@@ -36,14 +36,14 @@ namespace VibrancyLink.Voice;
 /// </summary>
 public sealed class VoiceRoom : IAsyncDisposable
 {
-    /// <summary>打洞等对方上线多久（信令等对方也要这么久）。</summary>
+    /// <summary>兼容旧 API 的等待时长；现在常驻等待对方上线，不再按这个时间判失败。</summary>
     public TimeSpan WaitForPeer { get; init; } = TimeSpan.FromSeconds(90);
 
     /// <summary>打洞本身的超时。</summary>
     public TimeSpan PunchTimeout { get; init; } = TimeSpan.FromSeconds(8);
 
-    /// <summary>等对方上线时多久补发一次候选（顺便续信令房间的 TTL）。</summary>
-    private static readonly TimeSpan WaitSlice = TimeSpan.FromSeconds(60);
+    /// <summary>等对方上线时多久刷新一次公网映射并补发候选（顺便续信令房间的 TTL）。</summary>
+    private static readonly TimeSpan WaitSlice = TimeSpan.FromSeconds(30);
 
     /// <summary>重连间隔；带随机抖动错开两端抢房间槽位。</summary>
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
@@ -207,19 +207,11 @@ public sealed class VoiceRoom : IAsyncDisposable
                 Status?.Invoke("已进入语音房间，等待对方上线…");
 
                 SignalingClient.RemotePeer peer;
-                var firstDeadline = Environment.TickCount64 + (long)WaitForPeer.TotalMilliseconds;
-                var firstWait = cycle == 0 && !_everConnected;
 
                 while (true)
                 {
                     using var slice = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    var remaining = firstDeadline - Environment.TickCount64;
-                    if (firstWait && remaining <= 0)
-                        throw new SignalingException("等了很久对方都没上线。请确认对方已经用同一个语音码进入房间。");
-
-                    slice.CancelAfter(firstWait
-                        ? (int)Math.Min(WaitSlice.TotalMilliseconds, remaining)
-                        : (int)WaitSlice.TotalMilliseconds);
+                    slice.CancelAfter((int)WaitSlice.TotalMilliseconds);
 
                     try
                     {
@@ -228,9 +220,8 @@ public sealed class VoiceRoom : IAsyncDisposable
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
-                        if (firstWait)
-                            throw new SignalingException("等了很久对方都没上线。请确认对方已经用同一个语音码进入房间。");
-
+                        // 语音房同样支持先开一端常驻等待，每 30 秒刷新候选与信令 TTL
+                        await _tunnel.AddPublicCandidateAsync(ct).ConfigureAwait(false);
                         await _signaling.SendCandidatesAsync(_tunnel.LocalCandidates.ToList())
                             .ConfigureAwait(false);
                     }
