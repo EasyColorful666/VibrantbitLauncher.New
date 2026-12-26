@@ -532,6 +532,9 @@ internal static class NativeMethods
     public const uint NIF_TIP = 0x00000004;
     public const uint NIF_INFO = 0x00000010;
 
+    /// <summary>托盘图标隐藏状态位（配合 dwStateMask 显式要求显示）。</summary>
+    public const uint NIS_HIDDEN = 0x00000001;
+
     /// <summary>气泡图标：普通信息。</summary>
     public const uint NIIF_INFO = 0x00000001;
 

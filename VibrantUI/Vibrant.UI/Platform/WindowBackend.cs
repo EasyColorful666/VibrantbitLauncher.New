@@ -79,6 +79,9 @@ public abstract class WindowBackend
     /// </summary>
     public virtual void SetTrayIcon(byte[] icoBytes, string tooltip) { }
 
+    /// <summary>帧循环里给托盘挂图失败时的低频重试机会（默认无操作）。</summary>
+    public virtual void TickTray() { }
+
     /// <summary>托盘图标是否真的挂上了（Shell_NotifyIcon 成功过）。排查"图标没出现"用。</summary>
     public virtual bool TrayAttached => false;
 

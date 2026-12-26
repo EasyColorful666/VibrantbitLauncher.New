@@ -625,6 +625,9 @@ public sealed class Application
         while (_posted.TryDequeue(out var action))
             action();
 
+        // 托盘挂图若因任务栏尚未就绪而失败，在这里低频补挂
+        _window.TickTray();
+
         if (Root is null)
             return false;
 

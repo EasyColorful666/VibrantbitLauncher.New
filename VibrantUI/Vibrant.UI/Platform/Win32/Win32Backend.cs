@@ -67,6 +67,7 @@ public sealed class Win32Backend : WindowBackend
     /// <summary>图标/菜单已经给了，但窗口句柄还没建出来（Shell_Start 早于建窗）。</summary>
     private bool _trayPending;
     private string? _trayIconFile;
+    private long _lastTrayRetry;
 
     /// <summary>通知区域重建广播（<c>TaskbarCreated</c>）。0 表示还没问系统要过。</summary>
     private static uint _taskbarCreatedMessage;
@@ -420,13 +421,53 @@ public sealed class Win32Backend : WindowBackend
         if (_trayIcon == IntPtr.Zero)
             _trayIcon = LoadIconW(IntPtr.Zero, IDI_APPLICATION);
 
-        _trayPending = true;
-
         _trayTooltip = string.IsNullOrWhiteSpace(tooltip) ? _title : tooltip;
+
+        // 上次进程被强杀 / 资源管理器重建 / 替换 exe 后，通知区域里可能还留着同 uID 的
+        // 旧登记（幽灵图标），直接 NIM_ADD 会被系统当成重复项吞掉。先清一遍再挂。
+        ClearStaleTrayIcon();
+
+        _trayPending = true;
         UpdateTrayIcon();
     }
 
     public override bool TrayAttached => _trayAdded;
+
+    /// <summary>清掉同一 (hWnd, uID) 可能残留的旧托盘登记，失败当作没登记过。</summary>
+    private void ClearStaleTrayIcon()
+    {
+        if (_hwnd == IntPtr.Zero)
+            return;
+
+        var data = new NOTIFYICONDATA
+        {
+            hWnd = _hwnd,
+            uID = TrayIconId,
+            szTip = string.Empty,
+            szInfo = string.Empty,
+            szInfoTitle = string.Empty
+        };
+        data.cbSize = Marshal.SizeOf<NOTIFYICONDATA>();
+        Shell_NotifyIconW(NIM_DELETE, ref data);
+        _trayAdded = false;
+    }
+
+    /// <summary>
+    /// 挂图标失败（任务栏还没起来、通知区域刚重建）时逐帧低频补挂，
+    /// 直到 Shell_NotifyIconW 成功；成功后几乎没有开销。
+    /// </summary>
+    public override void TickTray()
+    {
+        if (!_trayPending || _hwnd == IntPtr.Zero || _trayIcon == IntPtr.Zero)
+            return;
+
+        var now = Environment.TickCount64;
+        if (now - _lastTrayRetry < 400)
+            return;
+
+        _lastTrayRetry = now;
+        UpdateTrayIcon();
+    }
 
     public override SKSurface? FrameSurface => FrameSurfaceHold ?? _surface;
 
@@ -446,6 +487,8 @@ public sealed class Win32Backend : WindowBackend
             uCallbackMessage = TrayCallbackMessage,
             hIcon = _trayIcon,
             szTip = _trayTooltip.Length > 120 ? _trayTooltip[..120] : _trayTooltip,
+            dwState = 0,
+            dwStateMask = NIS_HIDDEN,
             szInfo = string.Empty,
             szInfoTitle = string.Empty
         };
@@ -458,7 +501,8 @@ public sealed class Win32Backend : WindowBackend
         }
         else
         {
-            // 通知区域被资源管理器重建过、或任务栏还没起来时会失败，下一帧再试即可
+            // 通知区域被资源管理器重建过、或任务栏还没起来时会失败，TickTray 会继续补挂
+            _trayPending = true;
             System.Diagnostics.Trace.WriteLine(
                 $"Shell_NotifyIcon 失败（{(_trayAdded ? "MODIFY" : "ADD")}），图标可能没出现");
         }
