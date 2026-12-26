@@ -30,6 +30,9 @@ namespace VibrantbitLauncher.Services
         /// <summary>房间自动上架（DI 单例）。</summary>
         public static LanRoomBridge? LanRoom { get; set; }
 
+        /// <summary>VibrancyLink P2P 直连联机（DI 单例）。</summary>
+        public static VibrancyLinkService? VibrancyLink { get; set; }
+
         /// <summary>外壳：切页 / 打开内嵌浮层。</summary>
         public static Shell? Shell { get; set; }
 

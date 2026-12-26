@@ -1,3 +1,7 @@
 <Solution>
-  <Project Path="VibrantbitLauncher/VibrantbitLauncher.csproj" />
+  <Project Path="VibrantbitLauncher/VibrantbitLauncher.csproj">
+    <BuildDependency Project="VibrancyLink.Server/VibrancyLink.Server.csproj" />
+  </Project>
+  <Project Path="VibrancyLink/VibrancyLink.csproj" />
+  <Project Path="VibrancyLink.Server/VibrancyLink.Server.csproj" />
 </Solution>

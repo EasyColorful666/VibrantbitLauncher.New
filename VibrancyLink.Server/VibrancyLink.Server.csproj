@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    VibrancyLink.Server：VibrancyLink 的信令（会合）服务器。
+    只做房间配对 / 候选交换 / 公网映射告知，不转发任何游戏流量 —— 没有中继。
+    部署：公网小机器上 `dotnet VibrancyLink.Server.dll <端口>`，默认 24400。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>VibrancyLink.Server</RootNamespace>
+    <AssemblyName>VibrancyLink.Server</AssemblyName>
+    <Version>0.1.0</Version>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+</Project>
