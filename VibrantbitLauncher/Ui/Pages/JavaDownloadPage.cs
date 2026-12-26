@@ -1,3 +1,7 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
 using VibrantbitLauncher.Models;
 using VibrantbitLauncher.Services;
 
@@ -53,7 +57,7 @@ public sealed class JavaDownloadPage : ShellPage
     {
         if (_majorBox.Items.Count > 0)
         {
-            RefreshInstalled();
+            await RefreshInstalledAsync();
             return;
         }
 
@@ -79,7 +83,7 @@ public sealed class JavaDownloadPage : ShellPage
             _emptyText.IsVisible = true;
         }
 
-        RefreshInstalled();
+        await RefreshInstalledAsync();
     }
 
     private void OnMajorChanged(int index)
@@ -127,20 +131,62 @@ public sealed class JavaDownloadPage : ShellPage
         }
     }
 
-    private void RefreshInstalled()
+    /// <summary>
+    /// 填充「已安装」列表：与启动页 / 设置页用同一份 Java 检测口径。
+    ///
+    /// <para>
+    /// 以前这里只扫运行时根目录和几个厂商约定目录，用户把 JDK 装在
+    /// <c>D:\tool\JAVA</c> 这类自定义位置时列表是空的，明明装过 Java 还会再装一遍。
+    /// 现在先取 <see cref="Helpers.JavaHelper"/> 的全量检测结果（PATH / 注册表 / 自定义目录，
+    /// 启动时已预热、直接命中缓存），再补上约定目录里可能漏掉的条目。
+    /// </para>
+    /// </summary>
+    private async Task RefreshInstalledAsync()
     {
         var root = JavaRuntimeService.ResolveRuntimeRoot();
+        var items = new List<JavaInstallation>();
 
-        _installedList.Items.Clear();
+        void AddIfNew(JavaInstallation item)
+        {
+            if (items.Any(i => string.Equals(i.JavaPath, item.JavaPath, StringComparison.OrdinalIgnoreCase)))
+                return;
+
+            items.Add(item);
+        }
+
+        try
+        {
+            foreach (var java in await Helpers.JavaHelper.FindAllJavasAsync().ConfigureAwait(true))
+            {
+                var home = Path.GetDirectoryName(Path.GetDirectoryName(java.JavaPath)) ?? string.Empty;
+                AddIfNew(new JavaInstallation
+                {
+                    Home = home,
+                    JavaPath = java.JavaPath,
+                    Version = java.JavaVersion,
+                    IsSelected = string.Equals(
+                        SettingsService.Current.JavaPath, java.JavaPath, StringComparison.OrdinalIgnoreCase),
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Debug(ex, "读取已检测 Java 失败");
+        }
+
         try
         {
             foreach (var java in JavaRuntimeService.ScanInstalled(root))
-                _installedList.Items.Add(java);
+                AddIfNew(java);
         }
         catch (Exception ex)
         {
             Serilog.Log.Debug(ex, "扫描已安装 Java 失败");
         }
+
+        _installedList.Items.Clear();
+        foreach (var item in items.OrderByDescending(i => i.Version, StringComparer.OrdinalIgnoreCase))
+            _installedList.Items.Add(item);
 
         _installedList.Refresh();
         _installedEmpty.IsVisible = _installedList.Items.Count == 0;
@@ -193,7 +239,7 @@ public sealed class JavaDownloadPage : ShellPage
             // 新装的 JDK 必须能被后续检测看到：丢掉进程内的扫描缓存
             Helpers.JavaHelper.InvalidateScanCache();
 
-            RefreshInstalled();
+            await RefreshInstalledAsync();
             AppServices.Notifications?.Success($"Java {release.Major} 已就绪", "安装完成");
         }
         catch (Exception ex)

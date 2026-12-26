@@ -64,7 +64,11 @@ public sealed partial class LaunchPage : ShellPage
         _appearanceHost = Find<StackPanel>("appearanceHost");
 
         // 页头右侧：重新扫盘（丢掉 Java 扫描缓存，装完新 JDK 不用重启启动器）
-        _header.Actions = new Button("重新扫描", ButtonKind.Subtle, () => _vm.RefreshCommand.Execute(null));
+        _header.Actions = new Button("重新扫描", ButtonKind.Subtle, () =>
+        {
+            _vm.RescanJava();
+            _vm.RefreshCommand.Execute(null);
+        });
 
         // 主按钮：实例在左边列表里选好，这颗按钮只负责启动
         _launchCombo = new LaunchComboButton { ShowSubtitle = false, ShowChevron = false };

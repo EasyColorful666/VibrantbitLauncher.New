@@ -109,12 +109,17 @@ internal static class Program
             // 常驻服务：页面构造时直接从 AppServices 取，不经过容器。
             AppServices.EasyTier = new EasyTierService();
             AppServices.LanRoom = new LanRoomBridge(AppServices.EasyTier);
+            AppServices.VibrancyLink = new VibrancyLinkService();
             AppServices.GameSession = new GameSessionService();
 
             var shell = new Shell(app);
 
             // 账户恢复要在建窗之前：页面构造时会读当前账户。
             AccountRestorer.Restore();
+
+            // 每次启动软件先检测一次 Java，填充 Java 列表与扫描缓存（后台执行，不阻塞首屏）。
+            // 点「启动游戏」时会等这次检测结束，避免已装 Java 仍被重复下载安装。
+            _ = AppServices.Launch.WarmUpJavaAsync();
 
             // 帧循环（下一句）是阻塞的，所以回收循环必须在这之前挂上去。
             // 启动器是常驻的：首屏画完之后那几块像素缓冲、字体位图和 JIT 代码页就不再变热，
