@@ -958,8 +958,9 @@ public static class ModpackInstaller
     ///
     /// <para>
     /// 每个文件要一次 <c>/mods/{项目}/files/{文件}</c> 才拿得到文件名、大小、SHA1 和地址。
-    /// 这里**按顺序**跑：一个 200 模组的包就是 200 次请求，而免费密钥每小时约 1000 次，
-    /// 并发只会更快撞上 429。慢一点但能装完，比中途被限流打断好。
+    /// 这里做**受控并发**（最多 4 路，跟着「同时下载文件数」设置缩放下限 1~4）：
+    /// 200 个模组的包如果全串行要等很久，而一次开太多又容易撞上免费密钥每小时约 1000 次的 429 限流。
+    /// 接口本身带 429 / 403 退避重试，4 路是速度与配额之间的稳妥档。
     /// </para>
     ///
     /// <para>
@@ -972,70 +973,75 @@ public static class ModpackInstaller
         Action<int, int> onStep,
         CancellationToken ct)
     {
-        var files = new List<ModpackFile>();
-        var unresolved = new List<string>();
+        var files = new ConcurrentBag<ModpackFile>();
+        var unresolved = new ConcurrentBag<string>();
+        var done = 0;
 
-        for (var i = 0; i < refs.Count; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            onStep(i, refs.Count);
-
-            var reference = refs[i];
-
-            try
+        await Parallel.ForEachAsync(
+            refs,
+            new ParallelOptions
             {
-                var file = await CurseForgeApi.GetFileAsync(reference.ProjectId, reference.FileId, ct)
-                    .ConfigureAwait(false);
+                MaxDegreeOfParallelism = Math.Clamp(SettingsService.ResolveDownloadConcurrency(4), 1, 4),
+                CancellationToken = ct,
+            },
+            async (reference, token) =>
+            {
+                onStep(Interlocked.Increment(ref done), refs.Count);
 
-                if (file is null)
+                try
                 {
-                    unresolved.Add($"{reference.ProjectId}/{reference.FileId}（文件已下架）");
-                    continue;
-                }
-
-                var name = Path.GetFileName(file.FileName);
-                if (string.IsNullOrWhiteSpace(name))
-                    name = $"{reference.ProjectId}-{reference.FileId}.jar";
-
-                // 列表接口一般不缺地址；缺了再问一次 download-url（作者可能后来打开了开关）
-                var url = file.DownloadUrl;
-                if (string.IsNullOrWhiteSpace(url))
-                {
-                    url = await CurseForgeApi
-                        .GetDownloadUrlAsync(reference.ProjectId, reference.FileId, ct)
+                    var file = await CurseForgeApi.GetFileAsync(reference.ProjectId, reference.FileId, token)
                         .ConfigureAwait(false);
+
+                    if (file is null)
+                    {
+                        unresolved.Add($"{reference.ProjectId}/{reference.FileId}（文件已下架）");
+                        return;
+                    }
+
+                    var name = Path.GetFileName(file.FileName);
+                    if (string.IsNullOrWhiteSpace(name))
+                        name = $"{reference.ProjectId}-{reference.FileId}.jar";
+
+                    // 列表接口一般不缺地址；缺了再问一次 download-url（作者可能后来打开了开关）
+                    var url = file.DownloadUrl;
+                    if (string.IsNullOrWhiteSpace(url))
+                    {
+                        url = await CurseForgeApi
+                            .GetDownloadUrlAsync(reference.ProjectId, reference.FileId, token)
+                            .ConfigureAwait(false);
+                    }
+
+                    if (string.IsNullOrWhiteSpace(url))
+                    {
+                        unresolved.Add($"{name}（作者没有开放第三方下载）");
+                        return;
+                    }
+
+                    files.Add(new ModpackFile
+                    {
+                        // CurseForge 清单里的 files[] 全都是模组，统一进 mods/
+                        Path = "mods/" + name,
+                        Url = url,
+                        Size = file.FileLength,
+                        Sha1 = file.Sha1 ?? string.Empty,
+                    });
                 }
-
-                if (string.IsNullOrWhiteSpace(url))
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
-                    unresolved.Add($"{name}（作者没有开放第三方下载）");
-                    continue;
+                    throw;
                 }
-
-                files.Add(new ModpackFile
+                catch (Exception ex)
                 {
-                    // CurseForge 清单里的 files[] 全都是模组，统一进 mods/
-                    Path = "mods/" + name,
-                    Url = url,
-                    Size = file.FileLength,
-                    Sha1 = file.Sha1 ?? string.Empty,
-                });
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                Serilog.Log.Warning(
-                    ex, "解析 CurseForge 文件失败：{Project}/{File}", reference.ProjectId, reference.FileId);
+                    Serilog.Log.Warning(
+                        ex, "解析 CurseForge 文件失败：{Project}/{File}", reference.ProjectId, reference.FileId);
 
-                unresolved.Add($"{reference.ProjectId}/{reference.FileId}（{Describe(ex)}）");
-            }
-        }
+                    unresolved.Add($"{reference.ProjectId}/{reference.FileId}（{Describe(ex)}）");
+                }
+            }).ConfigureAwait(false);
 
         onStep(refs.Count, refs.Count);
-        return (files, unresolved);
+        return (files.ToList(), unresolved.ToList());
     }
 
     // ==================== 基础版本 ====================

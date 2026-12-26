@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -393,43 +394,52 @@ public static class LoadoutShareService
         var modsFolder = GameInstanceHelper.ResolveInstanceFolder(instanceId, "mods");
         Directory.CreateDirectory(modsFolder);
 
-        var done = 0;
-        for (var i = 0; i < files.Count; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            var file = files[i];
-            onProgress?.Invoke(i + 1, files.Count, Path.GetFileName(file.Path));
+        var started = 0;
+        var succeeded = 0;
+        var claimed = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
-            var target = Path.Combine(modsFolder, Path.GetFileName(file.Path));
-
-            // 已存在且哈希一致 → 跳过（幂等，重复导入不会多出一堆副本）
-            if (File.Exists(target) && file.Sha1.Length > 0
-                && string.Equals(TrySha1(target), file.Sha1, StringComparison.OrdinalIgnoreCase))
+        // 多文件同时下载：与整合包安装、下载中心共用同一套「同时下载文件数」设置。
+        await Parallel.ForEachAsync(
+            files,
+            new ParallelOptions
             {
-                done++;
-                continue;
-            }
-
-            target = UniquePath(target);
-
-            try
+                MaxDegreeOfParallelism = SettingsService.ResolveDownloadConcurrency(16),
+                CancellationToken = ct,
+            },
+            async (file, token) =>
             {
-                await DownloadAsync(file.Url!, target, file.Sha1, ct);
-                done++;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                Serilog.Log.Warning(ex, "配装分享：下载失败 {Url}", file.Url);
-                AppServices.Notifications?.Warning($"下载失败：{Path.GetFileName(file.Path)}（{ex.Message}）");
-            }
-        }
+                onProgress?.Invoke(Interlocked.Increment(ref started), files.Count, Path.GetFileName(file.Path));
 
-        Serilog.Log.Information("配装分享：导入到 {Id}，成功 {Done}/{Total}", instanceId, done, files.Count);
-        return done;
+                var target = Path.Combine(modsFolder, Path.GetFileName(file.Path));
+
+                // 已存在且哈希一致 → 跳过（幂等，重复导入不会多出一堆副本）
+                if (File.Exists(target) && file.Sha1.Length > 0
+                    && string.Equals(TrySha1(target), file.Sha1, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                target = UniquePath(target, claimed);
+
+                try
+                {
+                    await DownloadAsync(file.Url!, target, file.Sha1, token);
+                    Interlocked.Increment(ref succeeded);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    Serilog.Log.Warning(ex, "配装分享：下载失败 {Url}", file.Url);
+                    AppServices.Notifications?.Warning($"下载失败：{Path.GetFileName(file.Path)}（{ex.Message}）");
+                }
+            }).ConfigureAwait(false);
+
+        var ok = Volatile.Read(ref succeeded);
+        Serilog.Log.Information("配装分享：导入到 {Id}，成功 {Done}/{Total}", instanceId, ok, files.Count);
+        return ok;
     }
 
     /// <summary>
@@ -628,9 +638,10 @@ public static class LoadoutShareService
             .ConfigureAwait(false);
     }
 
-    private static string UniquePath(string path)
+    private static string UniquePath(string path, ConcurrentDictionary<string, byte>? claimed = null)
     {
-        if (!File.Exists(path))
+        // 并发下载时不但要看磁盘上有没有，还要登记本轮已认领的路径，避免两个任务撞进同一个文件
+        if (!File.Exists(path) && (claimed is null || claimed.TryAdd(path, 0)))
             return path;
 
         var dir = Path.GetDirectoryName(path) ?? string.Empty;
@@ -640,11 +651,13 @@ public static class LoadoutShareService
         for (var i = 1; i < 1000; i++)
         {
             var candidate = Path.Combine(dir, $"{name} ({i}){ext}");
-            if (!File.Exists(candidate))
+            if (!File.Exists(candidate) && (claimed is null || claimed.TryAdd(candidate, 0)))
                 return candidate;
         }
 
-        return Path.Combine(dir, $"{name}_{Guid.NewGuid():N}{ext}");
+        var fallback = Path.Combine(dir, $"{name}_{Guid.NewGuid():N}{ext}");
+        claimed?.TryAdd(fallback, 0);
+        return fallback;
     }
 
     private static string TrySha1(string path)
