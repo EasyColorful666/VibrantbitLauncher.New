@@ -42,9 +42,6 @@ public sealed class Shell
     /// <summary>内置壁纸里当默认的那张：设置里没指定图片时用它。</summary>
     private const string DefaultWallpaperPath = "/Assets/bg1.jpg";
 
-    /// <summary>网格扭曲壁纸默认扭的这张：没配图片壁纸时，网格扭曲用月夜田野，与图片壁纸的默认分开。</summary>
-    private const string DefaultGridImagePath = "/Assets/bg-moon.jpg";
-
     // ===== 现代工作台导航舱（固定收起 + 悬浮玻璃 + 可拖拽停靠四边） =====
 
     /// <summary>导航舱与窗口边缘 / 内容区之间的固定间距。</summary>
@@ -240,7 +237,7 @@ public sealed class Shell
 
         var failed = 0;
 
-        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail" })
+        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "p2p", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail" })
         {
             try
             {
@@ -749,6 +746,7 @@ public sealed class Shell
         AddNav(_navHost, "downloadHub", "下载中心", IconPaths.Download);
         AddNav(_navHost, "downloadCenter", "下载任务", IconPaths.Clock);
         AddNav(_navHost, "multiplayer", "多人", IconPaths.Users);
+        AddNav(_navHost, "p2p", "P2P 直连", IconPaths.Globe);
 
         AddNav(_navBottom, "settings", "设置", IconPaths.Gear);
 
@@ -799,6 +797,7 @@ public sealed class Shell
         "downloadHub" => new DownloadHubPage(),
         "downloadCenter" => new DownloadCenterPage(),
         "multiplayer" => new MultiplayerPage(),
+        "p2p" => new VibrancyLinkPage(),
         "settings" => new SettingsPage(),
         "versions" => new VersionsPage(),
         "download" => new DownloadPage(),
@@ -1331,16 +1330,16 @@ public sealed class Shell
             easy.StateChanged += OnMultiplayerStateChanged;
 
         UpdateCloseIntercept();
-        RefreshTrayMenu();
 
-        // 图标第一次挂上时系统才建通知区域的登记项，那次多半还找不到自己；
-        // 从第二次启动起就能把它提到任务栏上，不用用户自己去 ^ 里拖。
+        // 必须在 NIM_ADD 之前提升：Windows 11 是在图标登记那一刻决定是否收进 ^ 的，
+        // 挂完再写 IsPromoted 往往要到下一次启动才生效，看起来就像"托盘图标没了"。
         PromoteTrayIcon();
+        RefreshTrayMenu();
 
         Serilog.Log.Information("系统托盘已挂上：图标{Attached}，最小化开关{State}{Hint}",
             App.TrayAttached ? "已挂上" : "未挂上",
             SettingsService.Current.MinimizeToTray ? "开" : "关",
-            App.TrayAttached ? "（Windows 11 默认收在任务栏右下角的 ^ 里）" : string.Empty);
+            App.TrayAttached ? "（若未出现在任务栏上，请检查右下角 ^ 溢出区）" : string.Empty);
     }
 
     /// <summary>
@@ -1561,10 +1560,6 @@ public sealed class Shell
 
             _dynamicWallpaper.IsVisible = true;
             _dynamicWallpaper.Opacity = Math.Clamp(message.Opacity, 0.05, 1);
-            // 网格扭曲壁纸要扭的那张图：图片壁纸的路径（没配就用网格扭曲专属的默认图）
-            var gridImage = string.IsNullOrWhiteSpace(message.ImagePath) ? DefaultGridImagePath : message.ImagePath;
-            DynamicArt.GridImagePath = gridImage;
-            _dynamicWallpaper.GridImagePath = gridImage;
             // 性能模式 / 关动效 / 离屏截图：只画一帧，不启动帧定时器
             var play = !_motionless && Motion.AnimationEnabled && !SettingsService.Current.PerformanceMode;
             _dynamicWallpaper.SetSource(message.DynamicId, play);
@@ -1945,17 +1940,426 @@ public sealed class Shell
         App.ShowPopup(popup);
     }
 
-    /// <summary>实例工具箱：目录、备份、导出三个最常用的入口。</summary>
+    /// <summary>实例工具箱：目录、配装码（生成 / 复制 / 保存 / 导入）。</summary>
     public void ShowInstanceTools(string version)
     {
         var folder = Path.Combine(SettingsService.ResolveMinecraftFolder(), "versions", version);
+        var theme = Theme.Current;
 
-        Dialog.Show(
-            $"实例工具 · {version}",
-            $"游戏目录：{folder}",
-            result => { },
-            new DialogButton("打开目录", DialogResult.Secondary, ButtonKind.Standard, () => ShellActions.OpenFolder(folder)),
-            new DialogButton("关闭", DialogResult.Cancel, ButtonKind.Standard));
+        Popup? popup = null;
+        void Close()
+        {
+            if (popup is not null)
+                Application.Current?.ClosePopup(popup);
+        }
+
+        var codeBox = new TextBox
+        {
+            PlaceholderText = "点「生成配装码」后，分享码会显示在这里，发给好友即可还原同一套模组",
+            IsReadOnly = true,
+            Multiline = true,
+            Height = 72
+        };
+
+        var status = new TextBlock("可以为当前实例生成配装码，或粘贴好友发来的码导入。", 12)
+        {
+            Foreground = theme.TextSecondary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 460
+        };
+
+        var openRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        openRow.Add(new Button("打开目录", ButtonKind.Standard) { MinWidth = 96 }
+            .Tap(() => ShellActions.OpenFolder(folder)));
+        openRow.Add(new Button("迁移模组", ButtonKind.Standard) { MinWidth = 96 }
+            .Tap(() =>
+            {
+                Close();
+                ShowModMigration(version);
+            }));
+        openRow.Add(new Button("导入配装码", ButtonKind.Standard) { MinWidth = 108 }
+            .Tap(() =>
+            {
+                Close();
+                ShowLoadoutImport();
+            }));
+
+        var generate = new Button("生成配装码", ButtonKind.Primary) { MinWidth = 112, Bold = true };
+        var copy = new Button("复制", ButtonKind.Standard) { MinWidth = 68, IsEnabled = false };
+        var save = new Button("保存为文件", ButtonKind.Standard) { MinWidth = 100, IsEnabled = false };
+
+        var codeRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8
+        };
+        codeRow.Add(generate);
+        codeRow.Add(copy);
+        codeRow.Add(save);
+
+        generate.Click += async () =>
+        {
+            if (!generate.IsEnabled)
+                return;
+
+            generate.IsEnabled = false;
+            copy.IsEnabled = false;
+            save.IsEnabled = false;
+            try
+            {
+                var manifest = await LoadoutShareService.BuildFromInstanceAsync(
+                    version,
+                    (i, n, file) => Ui.Post(() => status.Text = $"正在识别模组（{i}/{n}）：{file}"));
+                var code = LoadoutShareService.Encode(manifest);
+                codeBox.Text = code;
+                copy.IsEnabled = true;
+                save.IsEnabled = true;
+                var copied = ShellActions.SetClipboard(code);
+                status.Text = $"完成：{manifest.Files.Count} 个模组可复现，分享码 {code.Length} 字符"
+                    + (manifest.LocalOnly.Count > 0
+                        ? $"；另有 {manifest.LocalOnly.Count} 个未收录（对方需自行准备）"
+                        : string.Empty)
+                    + (copied ? "。分享码已复制到剪贴板，发给好友粘贴即可。" : "。点「复制」发给好友。");
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "生成配装码失败");
+                status.Text = "生成失败：" + FriendlyError.Describe(ex);
+            }
+            finally
+            {
+                generate.IsEnabled = true;
+            }
+        };
+
+        copy.Tap(() =>
+        {
+            var code = (codeBox.Text ?? string.Empty).Trim();
+            if (code.Length == 0)
+            {
+                status.Text = "请先把分享码粘进来。";
+                return;
+            }
+
+            status.Text = ShellActions.SetClipboard(code)
+                ? "分享码已复制到剪贴板，发给好友粘贴即可。"
+                : "复制失败，请手动选中后复制。";
+        });
+
+        save.Click += async () =>
+        {
+            var code = (codeBox.Text ?? string.Empty).Trim();
+            if (code.Length == 0)
+                return;
+
+            var path = await AppServices.FilePicker.PickSaveFileAsync(
+                "保存配装分享码", version + ".vblcode", "txt", "vblcode");
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+
+            try
+            {
+                await File.WriteAllTextAsync(path, code, System.Text.Encoding.UTF8);
+                status.Text = "已保存到 " + path;
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Error(ex, "保存配装分享码失败");
+                status.Text = "保存失败：" + FriendlyError.Describe(ex);
+            }
+        };
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HAlign.Right,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        actions.Add(new Button("关闭", ButtonKind.Standard) { MinWidth = 84 }.Tap(Close));
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Add(new TextBlock($"实例工具 · {version}", theme.FontSubtitle, bold: true));
+        stack.Add(new TextBlock("游戏目录：" + folder, 12)
+        {
+            Foreground = theme.TextTertiary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 460
+        });
+        stack.Add(openRow);
+        stack.Add(new TextBlock("配装码", 13, bold: true));
+        stack.Add(new TextBlock("把当前实例的模组清单编码成一串分享码发给好友，对方粘贴后会自动装好同样的版本、加载器与模组。", 12)
+        {
+            Foreground = theme.TextTertiary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 460
+        });
+        stack.Add(codeBox);
+        stack.Add(codeRow);
+        stack.Add(status);
+        stack.Add(actions);
+
+        var card = new Border(stack, 26, 16)
+        {
+            Material = GlassSpec.Overlay(),
+            Background = theme.OverlaySurface.WithAlpha(170),
+            BorderBrush = theme.Hairline,
+            BorderThickness = new Thickness(1),
+            MaxWidth = 520,
+            MinWidth = 440,
+            HorizontalAlignment = HAlign.Center,
+            VerticalAlignment = VAlign.Center
+        };
+
+        popup = new Popup
+        {
+            Child = card,
+            Placement = Placement.Center,
+            Scrim = theme.Scrim,
+            LightDismiss = false,
+            CornerRadius = 14,
+            EdgePadding = 24
+        };
+
+        Application.Current?.ShowPopup(popup);
+    }
+
+    /// <summary>
+    /// 跨实例迁移模组：把另一个实例用过的模组，按当前实例的游戏版本与加载器
+    /// 重新解析兼容版本并下载安装，而不是直接复制 jar（跨版本直接复制会崩）。
+    /// </summary>
+    public void ShowModMigration(string targetVersion)
+    {
+        var theme = Theme.Current;
+        var targetLoader = GameInstanceHelper.DetectLoader(
+            Path.Combine(GameInstanceHelper.GetMinecraftFolder(), "versions"), targetVersion);
+        var targetGameVersion = ModDependencyResolver.TryGetGameVersion(targetVersion);
+
+        var candidates = GameInstanceHelper.GetInstances()
+            .Where(i => !string.Equals(i.Id, targetVersion, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        Popup? popup = null;
+        void Close()
+        {
+            if (popup is not null)
+                Application.Current?.ClosePopup(popup);
+        }
+
+        var sourceIds = new List<string>();
+        var sourceBox = new ComboBox { MinWidth = 340 };
+        foreach (var inst in candidates)
+        {
+            var count = ModMetadataReader.ReadAll(
+                GameInstanceHelper.ResolveInstanceFolder(inst.Id, "mods")).Count;
+            sourceIds.Add(inst.Id);
+            sourceBox.Items.Add($"{inst.DisplayName} · {count} 个模组");
+        }
+        if (sourceBox.Items.Count > 0)
+            sourceBox.SelectedIndex = 0;
+
+        var status = new TextBlock("选好源实例后点「检查兼容模组」，会逐条列出哪些能装、哪些没有当前版本。", 12)
+        {
+            Foreground = theme.TextSecondary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 480
+        };
+
+        var resultBox = new TextBox
+        {
+            PlaceholderText = "点「检查兼容模组」后显示逐条结果",
+            IsReadOnly = true,
+            Multiline = true,
+            Height = 220
+        };
+
+        var checkButton = new Button("检查兼容模组", ButtonKind.Primary) { MinWidth = 118, Bold = true };
+        var installButton = new Button("一键下载安装", ButtonKind.Primary)
+        {
+            MinWidth = 118, Bold = true, IsEnabled = false
+        };
+        ModMigrationPlan? plan = null;
+        var busy = false;
+
+        checkButton.Click += () =>
+        {
+            if (busy || sourceBox.SelectedIndex < 0 || sourceBox.SelectedIndex >= sourceIds.Count)
+                return;
+
+            var sourceId = sourceIds[sourceBox.SelectedIndex];
+            busy = true;
+            checkButton.IsEnabled = false;
+            installButton.IsEnabled = false;
+            plan = null;
+            status.Text = "正在核对兼容版本…";
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var found = await ModMigrationService.PlanAsync(
+                        sourceId,
+                        targetVersion,
+                        (i, n, name) => Ui.Post(() => status.Text = $"正在核对（{i}/{n}）：{name}"),
+                        CancellationToken.None);
+                    Ui.Post(() =>
+                    {
+                        plan = found;
+                        resultBox.Text = found.Describe();
+                        status.Text = found.ReadyCount > 0
+                            ? $"{found.Summary()}。点「一键下载安装」会把兼容版本连同必需依赖装进 {targetVersion}。"
+                            : found.Summary();
+                        installButton.IsEnabled = found.ReadyCount > 0;
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Ui.Post(() =>
+                    {
+                        status.Text = "检查失败：" + FriendlyError.Describe(ex);
+                        resultBox.Text = string.Empty;
+                    });
+                }
+                finally
+                {
+                    Ui.Post(() =>
+                    {
+                        busy = false;
+                        checkButton.IsEnabled = true;
+                    });
+                }
+            });
+        };
+
+        installButton.Click += () =>
+        {
+            if (busy || plan is null || plan.ReadyCount == 0)
+                return;
+
+            var current = plan;
+            busy = true;
+            checkButton.IsEnabled = false;
+            installButton.IsEnabled = false;
+            status.Text = "正在下载安装…";
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var (installed, failures) = await ModMigrationService.InstallAsync(
+                        current,
+                        msg => Ui.Post(() => status.Text = msg),
+                        CancellationToken.None);
+                    Ui.Post(() =>
+                    {
+                        var text = failures.Count == 0
+                            ? $"迁移完成：已安装 {installed} 个模组（含自动补全的前置）到 {targetVersion}。"
+                            : $"已安装 {installed} 个，{failures.Count} 个失败：{string.Join("；", failures.Take(3))}";
+                        status.Text = text;
+                        if (failures.Count == 0)
+                            AppServices.Notifications?.Success(text, "模组迁移");
+                        else
+                            AppServices.Notifications?.Error(text, "模组迁移");
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Ui.Post(() =>
+                    {
+                        status.Text = "安装失败：" + FriendlyError.Describe(ex);
+                        AppServices.Notifications?.Error("模组迁移失败：" + FriendlyError.Describe(ex), "模组迁移");
+                    });
+                }
+                finally
+                {
+                    Ui.Post(() =>
+                    {
+                        busy = false;
+                        checkButton.IsEnabled = true;
+                        installButton.IsEnabled = current.ReadyCount > 0;
+                    });
+                }
+            });
+        };
+
+        var sourceRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        sourceRow.Add(new TextBlock("源实例", 12)
+        {
+            Foreground = theme.TextSecondary,
+            VerticalAlignment = VAlign.Center
+        });
+        sourceRow.Add(sourceBox);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HAlign.Right,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        actions.Add(new Button("关闭", ButtonKind.Standard) { MinWidth = 80 }.Tap(Close));
+        actions.Add(checkButton);
+        actions.Add(installButton);
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Add(new TextBlock($"从其他实例迁移模组 → {targetVersion}", theme.FontSubtitle, bold: true));
+        stack.Add(new TextBlock(
+            $"目标实例：{targetVersion}（Minecraft {targetGameVersion} · {ModLoaderHelper.DisplayNameOf(targetLoader)}）", 12)
+        {
+            Foreground = theme.TextTertiary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 480
+        });
+        stack.Add(new TextBlock("模组会按目标版本重新下载兼容版，不直接复制 jar。", 12)
+        {
+            Foreground = theme.TextTertiary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 480
+        });
+
+        if (candidates.Count == 0)
+        {
+            stack.Add(new TextBlock("本地还没有其它实例可迁移，请先安装另一个版本。", 12)
+            {
+                Foreground = theme.TextSecondary
+            });
+        }
+        else
+        {
+            stack.Add(sourceRow);
+            stack.Add(resultBox);
+        }
+
+        stack.Add(status);
+        stack.Add(actions);
+
+        var card = new Border(stack, 26, 16)
+        {
+            Material = GlassSpec.Overlay(),
+            Background = theme.OverlaySurface.WithAlpha(170),
+            BorderBrush = theme.Hairline,
+            BorderThickness = new Thickness(1),
+            MaxWidth = 560,
+            MinWidth = 500,
+            HorizontalAlignment = HAlign.Center,
+            VerticalAlignment = VAlign.Center
+        };
+
+        popup = new Popup
+        {
+            Child = card,
+            Placement = Placement.Center,
+            Scrim = theme.Scrim,
+            LightDismiss = false,
+            CornerRadius = 14,
+            EdgePadding = 24
+        };
+        Application.Current?.ShowPopup(popup);
     }
 
     /// <summary>补全资源：列出问题并提供一键修复。</summary>
@@ -1979,6 +2383,115 @@ public sealed class Shell
             },
             new DialogButton("取消", DialogResult.Cancel, ButtonKind.Standard),
             new DialogButton("开始修复", DialogResult.Primary, ButtonKind.Primary));
+    }
+
+    /// <summary>启动前体检：列出问题、支持一键修复；返回 true 表示玩家选择「仍然启动」。</summary>
+    public void ShowPreflight(PreflightReport report, Action<bool> onContinue)
+    {
+        var theme = Theme.Current;
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Add(new TextBlock("启动前体检", theme.FontSubtitle, bold: true));
+        stack.Add(new TextBlock(report.Summary(), 12) { Foreground = theme.TextSecondary });
+
+        foreach (var issue in report.Issues.Take(8))
+        {
+            var row = new StackPanel { Spacing = 3 };
+            row.Add(new TextBlock(
+                (issue.Severity == "error" ? "必须修复 · " : "提醒 · ") + issue.Title, 13, bold: true)
+            {
+                Foreground = issue.Severity == "error" ? theme.Danger : theme.TextPrimary
+            });
+            row.Add(new TextBlock(issue.Detail, 12)
+            {
+                Foreground = theme.TextSecondary,
+                Wrap = TextWrap.Wrap,
+                MaxWidth = 470
+            });
+            stack.Add(row);
+        }
+
+        if (report.Issues.Count > 8)
+            stack.Add(new TextBlock($"还有 {report.Issues.Count - 8} 项未列出。", 12)
+            {
+                Foreground = theme.TextTertiary
+            });
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HAlign.Right,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+
+        Popup? popup = null;
+        var finished = false;
+        void Finish(bool proceed)
+        {
+            if (finished)
+                return;
+            finished = true;
+
+            if (popup is not null)
+                Application.Current?.ClosePopup(popup);
+
+            onContinue(proceed);
+        }
+
+        actions.Add(new Button("取消", ButtonKind.Standard) { MinWidth = 80 }
+            .Tap(() => Finish(false)));
+
+        if (!report.BlocksLaunch)
+            actions.Add(new Button("仍然启动", ButtonKind.Standard) { MinWidth = 96 }
+                .Tap(() => Finish(true)));
+
+        if (report.HasAutoFix)
+        {
+            actions.Add(new Button("一键修复", ButtonKind.Primary) { MinWidth = 96, Bold = true }
+                .Tap(() =>
+                {
+                    Finish(false);
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            var message = await PreflightCheckService.FixAsync(report);
+                            AppServices.Notifications?.Success(message, "启动前体检");
+                        }
+                        catch (Exception ex)
+                        {
+                            Serilog.Log.Warning(ex, "启动前体检一键修复失败");
+                            AppServices.Notifications?.Error("修复失败：" + FriendlyError.Describe(ex), "启动前体检");
+                        }
+                    });
+                }));
+        }
+
+        stack.Add(actions);
+
+        var card = new Border(stack, 24, 16)
+        {
+            Material = GlassSpec.Overlay(),
+            Background = theme.OverlaySurface.WithAlpha(170),
+            BorderBrush = theme.Hairline,
+            BorderThickness = new Thickness(1),
+            MaxWidth = 540,
+            MinWidth = 460,
+            HorizontalAlignment = HAlign.Center,
+            VerticalAlignment = VAlign.Center
+        };
+
+        popup = new Popup
+        {
+            Child = card,
+            Placement = Placement.Center,
+            Scrim = theme.Scrim,
+            LightDismiss = false,
+            CornerRadius = 14,
+            EdgePadding = 24
+        };
+        popup.Closed += () => Finish(false);
+        Application.Current?.ShowPopup(popup);
     }
 
     /// <summary>
@@ -2314,8 +2827,8 @@ public sealed class Shell
     /// 配装码：粘贴一串分享码，从零装出一个完整实例。
     ///
     /// <para>
-    /// 单独给个入口而不是塞进工具箱：那条路要先有实例才能进，
-    /// 而刚拿到新电脑、一个版本都没装恰恰是最需要一键装好的时候。
+    /// 启动页单独留一个入口、工具箱里也放一个：刚拿到新电脑一个版本都没装时
+    /// 进不了工具箱，恰恰需要先从启动页一键装好；已有实例时则从工具箱直接进。
     /// </para>
     /// </summary>
     public void ShowLoadoutImport()
