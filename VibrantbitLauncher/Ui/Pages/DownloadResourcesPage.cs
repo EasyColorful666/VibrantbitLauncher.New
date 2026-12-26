@@ -308,3 +308,24 @@ public sealed class DownloadResourcesPage : ShellPage
 
     private void OnRefresh() => _ = _vm.RefreshAllAsync();
 }
+
+/// <summary>
+/// 兼容旧版 Vibrant.UI.dll 的追加条目兜底。
+///
+/// <para>
+/// C# 优先绑定实例方法：新版 <c>Vibrant.UI.ListView</c> 自带 <c>AppendItems</c> 时，
+/// <c>_list.AppendItems(...)</c> 会命中实例方法，保留已实化行与滚动位置；
+/// 若构建环境误引用了尚未包含该方法的旧 DLL，则退化为这个扩展方法，
+/// 保证发布照样能编译通过（只是分页会重刷一次列表）。
+/// </para>
+/// </summary>
+internal static class ListViewAppendCompat
+{
+    public static void AppendItems(this ListView view, System.Collections.IEnumerable items)
+    {
+        foreach (var item in items)
+            view.Items.Add(item);
+
+        view.Refresh();
+    }
+}

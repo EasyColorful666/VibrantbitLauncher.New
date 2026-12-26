@@ -4,4 +4,6 @@
   </Project>
   <Project Path="VibrancyLink/VibrancyLink.csproj" />
   <Project Path="VibrancyLink.Server/VibrancyLink.Server.csproj" />
+  <Project Path="VibrantUI/Vibrant.UI/Vibrant.UI.csproj" />
+  <Project Path="VibrantUI/Vibrant.UI.Fluent/Vibrant.UI.Fluent.csproj" />
 </Solution>
