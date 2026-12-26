@@ -161,5 +161,41 @@ internal static class UiShell
         d["添加到实例"] = "Add to instance";
         d["另存为"] = "Save as";
         d["正在加载模组文件..."] = "Loading mod files…";
+        d["必需依赖："] = "Required mods: ";
+
+        // ===== 启动前体检 =====
+        d["启动前体检"] = "Pre-launch check";
+        d["正在做启动前体检…"] = "Running pre-launch checks…";
+        d["一键修复"] = "Fix automatically";
+        d["仍然启动"] = "Launch anyway";
+        d["体检通过，可以启动"] = "All checks passed, ready to launch";
+        d["必须修复 · "] = "Must fix · ";
+        d["提醒 · "] = "Note · ";
+        d["游戏文件不完整"] = "Incomplete game files";
+        d["没找到可用的 Java"] = "No usable Java found";
+        d["Java 版本偏低"] = "Java version too old";
+        d["内存分配偏大"] = "Memory allocation too high";
+        d["内存分配偏小"] = "Memory allocation too low";
+        d["缺少模组依赖"] = "Missing mod dependencies";
+        d["存在重复模组"] = "Duplicate mods";
+        d["有模组加载器不匹配"] = "Mods for a different loader";
+        d["磁盘空间不足"] = "Low disk space";
+
+        // ===== 跨实例迁移模组 =====
+        d["迁移模组"] = "Migrate mods";
+        d["模组会按目标版本重新下载兼容版，不直接复制 jar。"] =
+            "Mods are downloaded for the target version instead of copying jars.";
+        d["源实例"] = "Source instance";
+        d["检查兼容模组"] = "Check compatible mods";
+        d["一键下载安装"] = "Download & install";
+        d["模组迁移"] = "Mod migration";
+        d["选好源实例后点「检查兼容模组」，会逐条列出哪些能装、哪些没有当前版本。"] =
+            "Pick a source instance and check compatible mods to see which ones can be installed.";
+        d["点「检查兼容模组」后显示逐条结果"] =
+            "Results appear here after you check compatible mods";
+        d["正在核对兼容版本…"] = "Checking compatible versions…";
+        d["正在下载安装…"] = "Downloading and installing…";
+        d["本地还没有其它实例可迁移，请先安装另一个版本。"] =
+            "No other local instances to migrate from yet. Install another version first.";
     }
 }
