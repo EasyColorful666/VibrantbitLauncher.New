@@ -15,7 +15,8 @@ namespace VibrancyLink;
 /// <para>
 /// 包类型（type 字节）：
 /// 0=DATA [4B 序号][数据]；1=ACK [4B 累积确认][8B 位图]；
-/// 2=PING [8B 时间戳]；3=PONG 回显；4=FIN 关闭。
+/// 2=PING [8B 时间戳]；3=PONG 回显；4=FIN 关闭；
+/// 5=VOICE 不可靠语音数据报（不重传、不进字节流，由 <see cref="Voice.VoiceSession"/> 处理）。
 /// </para>
 /// </summary>
 public sealed class ReliableStream : Stream
@@ -28,6 +29,7 @@ public sealed class ReliableStream : Stream
     private const byte PktPing = 2;
     private const byte PktPong = 3;
     private const byte PktFin = 4;
+    private const byte PktVoice = 5;
 
     /// <summary>在途窗口：未确认的包最多这么多，超出就压住写入。</summary>
     private const int SendWindow = 256;
@@ -79,6 +81,18 @@ public sealed class ReliableStream : Stream
 
     /// <summary>远端关闭（或检测到连接死掉）时触发一次。</summary>
     public event Action? Closed;
+
+    /// <summary>收到不可靠语音数据报（同一条加密隧道，但不走 ARQ 与字节流）。</summary>
+    public event Action<byte[]>? VoiceDatagram;
+
+    /// <summary>发一帧不可靠语音数据报：不占 ARQ 序号、不重传、不影响游戏字节流。</summary>
+    public void SendVoiceDatagram(byte[] payload)
+    {
+        if (payload.Length == 0 || _finReceived)
+            return;
+
+        _sendPacket(PktVoice, payload);
+    }
 
     /// <summary>多久没收到任何包就判定连接已死（每秒 PING 兜底，超时后交给房间层重连）。</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromSeconds(15);
@@ -135,6 +149,10 @@ public sealed class ReliableStream : Stream
 
             case PktFin:
                 HandleFin();
+                break;
+
+            case PktVoice:
+                try { VoiceDatagram?.Invoke(payload); } catch { /* 语音订阅方异常不影响主链路 */ }
                 break;
         }
     }

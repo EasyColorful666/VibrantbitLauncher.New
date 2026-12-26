@@ -32,6 +32,7 @@ internal static class TranslationTable
         UiMessages4.AddTo(En);
         UiNetwork.AddTo(En);
         UiVibrancyLink.AddTo(En);
+        UiVoice.AddTo(En);
         UiUpdate.AddTo(En);
     }
 }

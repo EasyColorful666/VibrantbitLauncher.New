@@ -195,21 +195,46 @@ public sealed record VRoomCode
         }
 
         // 凭据：128 位大端数值 → HKDF → [房间 token 16B | PSK 32B]
-        var valueBytes = new byte[16];
-        var v = value;
-        for (var i = 15; i >= 0; i--)
-        {
-            valueBytes[i] = (byte)(v & 0xFF);
-            v >>= 8;
-        }
-
         var okm = Hkdf.DeriveKey(
-            valueBytes,
+            ValueBytes(value),
             "VibrancyLink/v1"u8,
             "room-credentials"u8,
             48);
 
         return new VRoomCode(code.ToString(), value, okm[..16], okm[16..]);
+    }
+
+    /// <summary>
+    /// 派生同一个 V/ 码对应的「独立语音房间」凭据。
+    ///
+    /// <para>
+    /// 码字符串不变，方便把同一句话同时发给朋友当联机码和语音码；
+    /// 但房间 ID、信令鉴权 token 与隧道 PSK 全部走另一组 HKDF 盐，
+    /// 因此游戏联机房间与语音房间在信令服务器上是两个完全隔离的房间，
+    /// 两条打洞隧道也各自独立，不会互相抢槽位或串流量。
+    /// </para>
+    /// </summary>
+    public VRoomCode ForVoice()
+    {
+        var okm = Hkdf.DeriveKey(
+            ValueBytes(Value),
+            "VibrancyLink/voice-v1"u8,
+            "voice-room-credentials"u8,
+            48);
+
+        return new VRoomCode(Code, Value, okm[..16], okm[16..]);
+    }
+
+    private static byte[] ValueBytes(UInt128 value)
+    {
+        var bytes = new byte[16];
+        for (var i = 15; i >= 0; i--)
+        {
+            bytes[i] = (byte)(value & 0xFF);
+            value >>= 8;
+        }
+
+        return bytes;
     }
 
     private static UInt128 ComputeSpace()

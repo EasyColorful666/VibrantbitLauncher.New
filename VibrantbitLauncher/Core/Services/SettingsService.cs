@@ -343,6 +343,17 @@ namespace VibrantbitLauncher.Services
         /// <summary>P2P 页上次选的身份：true = 房主。</summary>
         public bool P2pIsHost { get; set; } = true;
 
+        // ===== 独立 P2P 语音房（与游戏联机房分开保存） =====
+
+        /// <summary>语音房上次生成的 V/ 语音码。</summary>
+        public string VoiceHostCode { get; set; } = string.Empty;
+
+        /// <summary>语音房上次填入的 V/ 语音码。</summary>
+        public string VoiceGuestCode { get; set; } = string.Empty;
+
+        /// <summary>语音页上次选的身份：true = 房主。</summary>
+        public bool VoiceIsHost { get; set; } = true;
+
         /// <summary>
         /// 点窗口右上角关闭时收进系统托盘而不是退出程序（默认开）。
         /// 真正的退出走托盘菜单里的「退出启动器」。

@@ -34,7 +34,12 @@
 | `src/SignalingClient.cs` | 信令客户端：按地址自动选 WebSocket / 裸 TCP，一行一条 JSON |
 | `src/WebSocketTransport.cs` | 手写 RFC 6455 WebSocket 客户端（Win7 可用，不依赖 `ClientWebSocket`） |
 | `src/ISignalingTransport.cs` | 信令传输抽象 + 裸 TCP 实现 |
-| `src/VibrancyLinkRoom.cs` | 房间编排：STUN 候选 → 信令报名 → 等对方 → 打洞 → 交付流 |
+| `src/VibrancyLinkRoom.cs` | 联机房间编排：STUN 候选 → 信令报名 → 等对方 → 打洞 → 交付流 |
+| `src/Voice/VoiceRoom.cs` | 独立语音房间编排：同套两层链路，但凭据与隧道完全独立于联机房间 |
+| `src/Voice/VoiceSession.cs` | 语音会话：采集/VAD/发送 + 抖动缓冲/PLC/播放 |
+| `src/Voice/VoiceCodec.cs` | 20 ms PCM16 帧、μ-law 可选编码、静音补偿 |
+| `src/Voice/VoiceJitterBuffer.cs` | 自适应抖动缓冲与丢包补偿 |
+| `src/Voice/AudioDevice.cs` | WinMM waveIn/waveOut 后端与平台抽象 |
 | `src/Candidates.cs` | 本机 IPv4 候选收集 / 解析 |
 | `src/TcpForwarder.cs` | 本地 127.0.0.1 监听 ⇄ 隧道 / 隧道 → 本机服务端口 |
 
@@ -60,6 +65,22 @@ room.PunchFailed += reason => Console.WriteLine($"打洞失败：{reason}");
 
 await room.StartAsync(ct);
 ```
+
+## 独立语音房间（四行）
+
+`VoiceRoom` 与 `VibrancyLinkRoom` 平级：自己报名、自己打洞、自己加密，
+同一个 `V/` 码经 `VRoomCode.ForVoice()` 派生出独立房间凭据，与游戏联机房间互不干扰。
+
+```csharp
+using VibrancyLink.Voice;
+
+var voice = new VoiceRoom(code!, isHost: true, "wss://vibrancylink.easycolorful.us.ci/api/ws");
+voice.Status += text => Console.WriteLine(text);
+voice.Start();
+```
+
+打通后自动开麦（可 `AutoStartVoice = false` 或 `SetVoiceEnabled(false)` 关闭）。
+语音帧走 `ReliableStream` 的 `PktVoice` 不可靠数据报通道，不经 ARQ 重传、不占游戏字节流。
 
 **其他应用接入、信令协议、完整 API 与踩坑清单见 [`集成使用说明.md`](集成使用说明.md)。**
 

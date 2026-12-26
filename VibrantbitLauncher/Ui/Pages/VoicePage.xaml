@@ -1,0 +1,212 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Classes="page">
+
+  <!--
+      ============================================================================
+      P2P 语音 · 独立房间
+      与「P2P 直连」（游戏联机）平级但完全解耦：
+      自己的 V/ 凭据派生、信令报名、UDP 打洞与 AES-GCM 加密隧道。
+      ============================================================================
+  -->
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+  </Grid.RowDefinitions>
+
+  <PageHeader Grid.Row="0" Title="P2P 语音"
+              Subtitle="独立语音核心：自建 V/ 语音房、单独打洞加密，不开游戏联机也能直接通话。" />
+
+  <ScrollViewer Grid.Row="1" Margin="0,16,0,0" ShowScrollBar="True">
+    <StackPanel MaxWidth="880" HorizontalAlignment="Left">
+
+      <!--  ==================== ① 语音房间  ====================  -->
+      <Border Classes="card" Padding="18">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="语音房间" />
+          <TextBlock Margin="0,6,0,0" Classes="caption" Wrap="Wrap"
+                     Text="与游戏联机使用同一套信令地址，但语音码经独立凭据派生：在服务器上是另一个房间，自己打洞、自己加密，不和游戏联机抢槽位。声音全程端到端传输，不经过会合服务器。" />
+
+          <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                       Text="信令服务器" />
+            <TextBox x:Name="ServerBox" Grid.Column="1" VerticalAlignment="Center"
+                     IsEnabled="{Binding CanEdit}" PlaceholderText="留空使用默认，也可自填 wss:// 或 host:port" />
+          </Grid>
+
+          <StackPanel Margin="0,14,0,0" Orientation="Horizontal">
+            <RadioButton x:Name="hostRadio" Text="我要当房主" GroupName="VoiceRoomRole"
+                         IsEnabled="{Binding CanSwitchRole}" />
+            <RadioButton x:Name="guestRadio" Text="我要当房客" GroupName="VoiceRoomRole" Margin="24,0,0,0"
+                         IsEnabled="{Binding CanSwitchRole}" />
+          </StackPanel>
+
+          <!--  房主  -->
+          <StackPanel x:Name="hostPanel" Spacing="0" IsVisible="{Binding IsHostMode}">
+            <TextBlock Margin="0,14,0,0" Classes="caption" Wrap="Wrap"
+                       Text="语音码会自动生成。把 V/ 语音码发给好友（改过信令服务器就把地址一起发给他），两边都点「启动语音房」就能直接说话；也可以在「P2P 直连」页填同一个码，两边各自独立工作。" />
+
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                         Text="语音码" />
+              <TextBox x:Name="hostCodeBox" Grid.Column="1" VerticalAlignment="Center"
+                       IsEnabled="{Binding CanEdit}"
+                       PlaceholderText="自动生成，比如 V/ABCD-EFGH-JKLM-NPQR" />
+              <Button Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
+                      Text="重新生成" IsEnabled="{Binding CanRegenerateCode}" Click="OnRegenerateCode" />
+              <Button Grid.Column="3" Margin="8,0,0,0" VerticalAlignment="Center" Classes="accent"
+                      Text="复制语音码" Click="OnCopyCode" />
+            </Grid>
+          </StackPanel>
+
+          <!--  房客  -->
+          <StackPanel x:Name="guestPanel" Spacing="0" IsVisible="{Binding IsHostMode, Converter=Not}">
+            <TextBlock Margin="0,14,0,0" Classes="caption" Wrap="Wrap"
+                       Text="把房主给的 V/ 语音码粘进来（整句粘贴也行，会自动认出 V/ 开头那一段）。启动后自动连麦，不用额外进任何房间。" />
+
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+
+              <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                         Text="语音码" />
+              <TextBox x:Name="guestCodeBox" Grid.Column="1" VerticalAlignment="Center"
+                       IsEnabled="{Binding CanEdit}" PlaceholderText="粘贴房主给你的 V/ 语音码" />
+              <Button Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center"
+                      Text="粘贴" IsEnabled="{Binding CanEdit}" Click="OnPasteCode" />
+            </Grid>
+          </StackPanel>
+
+          <Grid Margin="0,18,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="0" MinWidth="132" Classes="accent"
+                    IconData="M8 5 L19 12 L8 19 Z" Text="启动语音房"
+                    IsEnabled="{Binding CanStart}" Click="OnStart" />
+            <Button Grid.Column="1" MinWidth="132" Margin="10,0,0,0"
+                    IconData="M7 7 H17 V17 H7 Z" Text="停止"
+                    IsEnabled="{Binding CanStop}" Click="OnStop" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!--  ==================== ② 连接状态  ====================  -->
+      <Border Classes="card" Padding="18" Margin="0,12,0,0">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="连接状态" />
+
+          <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="statusDot" Grid.Column="0" Width="10" Height="10" CornerRadius="999"
+                    VerticalAlignment="Center" />
+
+            <TextBlock Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center" Classes="body"
+                       Ellipsis="True" Text="{Binding StatusMessage}" />
+
+            <TextBlock Grid.Column="2" VerticalAlignment="Center" Classes="caption"
+                       Text="{Binding RttText}" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!--  ==================== ③ 通话控制  ====================  -->
+      <Border Classes="card" Padding="18" Margin="0,12,0,0">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="通话控制" />
+
+          <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="micButton" Grid.Column="0" MinWidth="112"
+                    Text="{Binding MicButtonText}" IsEnabled="{Binding CanUseVoice}" Click="OnToggleMic" />
+            <Button x:Name="deafenButton" Grid.Column="1" Margin="10,0,0,0" MinWidth="112"
+                    Text="{Binding DeafenButtonText}" IsEnabled="{Binding CanUseVoice}" Click="OnToggleDeafen" />
+            <Button x:Name="voicePowerButton" Grid.Column="2" Margin="10,0,0,0" MinWidth="112"
+                    Text="{Binding VoicePowerButtonText}" IsEnabled="{Binding CanUseVoice}" Click="OnToggleVoicePower" />
+            <TextBlock Grid.Column="3" Margin="12,0,0,0" VerticalAlignment="Center" Classes="caption" Wrap="Wrap"
+                       Text="{Binding VoiceStatusText}" />
+          </Grid>
+
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                       Text="收听音量" />
+            <Slider x:Name="voiceVolumeSlider" Grid.Column="1" VerticalAlignment="Center"
+                    Minimum="0" Maximum="150" Step="5" />
+            <TextBlock Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center" Classes="caption"
+                       Text="{Binding VoiceVolumeText}" />
+          </Grid>
+
+          <Grid Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                       Text="麦克风增益" />
+            <Slider x:Name="micGainSlider" Grid.Column="1" VerticalAlignment="Center"
+                    Minimum="20" Maximum="300" Step="5" />
+            <TextBlock Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center" Classes="caption"
+                       Text="{Binding MicGainText}" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!--  ==================== ④ 打洞失败提示  ====================  -->
+      <Border Margin="0,12,0,0" Padding="14,12" Classes="warn-soft"
+              IsVisible="{Binding PunchFailed}">
+        <TextBlock Classes="caption" Wrap="Wrap"
+                   Text="语音直连没能打洞成功：你们之间可能有对称 NAT 或防火墙拦截。语音这条线没有中继兜底，可以换个网络重试；游戏联机仍可照常用 EasyTier，不受影响。" />
+      </Border>
+
+      <!--  ==================== ⑤ 说明  ====================  -->
+      <Border Classes="card" Padding="18" Margin="0,12,0,0">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="独立核心说明" />
+          <TextBlock Margin="0,8,0,0" Classes="body" Wrap="Wrap"
+                     Text="语音房和游戏联机房是两套平级的 P2P 核心：各自用 V/ 码派生不同的房间凭据、各自向会合服务报名、各自打洞并建立 AES-GCM 加密隧道。连游戏联机房不是前置条件。" />
+          <TextBlock Margin="0,8,0,0" Classes="caption" Wrap="Wrap"
+                     Text="语音帧走不可靠数据报通道，迟到就丢、不重传，避免卡顿；内置自适应 VAD（静音不发包）、抖动缓冲与丢包补偿。20 ms 一帧，16 kHz 单声道。" />
+          <TextBlock Margin="0,8,0,0" Classes="caption" Wrap="Wrap"
+                     Text="同一条 V/ 码可以同时填在「P2P 直连」和「P2P 语音」里，两边互不串房；也支持填两个不同的码。切换页面不会断开正在进行的语音通话。" />
+        </StackPanel>
+      </Border>
+
+    </StackPanel>
+  </ScrollViewer>
+</Grid>

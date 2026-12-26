@@ -237,7 +237,7 @@ public sealed class Shell
 
         var failed = 0;
 
-        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "p2p", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail" })
+        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "p2p", "voice", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail" })
         {
             try
             {
@@ -421,6 +421,12 @@ public sealed class Shell
                 continue;
             }
 
+            if (rawKey == "skin3d")
+            {
+                RenderSkin3D(dir);
+                continue;
+            }
+
             // 下载中心可以指定分类：downloadHub@2 就是「整合包」那一档。
             // 不带这个的话，从启动页点进整合包这条路径永远拍不到 —— 而它恰恰是
             // 「跳错页 / 脱了壳」最容易出问题的地方。
@@ -476,6 +482,32 @@ public sealed class Shell
 
         Environment.ExitCode = 0;
         App.Exit();
+    }
+
+    /// <summary>只在 <c>VBL_PAGES=skin3d</c> 时跑：用默认 Steve 皮肤离屏渲染 3D 预览自检。</summary>
+    private static void RenderSkin3D(string dir)
+    {
+        const int w = 280;
+        const int h = 360;
+        var view = new SkinPreview3D { AutoRotate = false };
+        view.SetSkin(SkinService.TryReadDefaultSteveSkin(),
+            Environment.GetEnvironmentVariable("VBL_SKIN3D_SLIM") == "1");
+        view.Measure(new Size(w, h));
+        view.Arrange(new Rect(0, 0, w, h));
+        view.Tick(0.016);
+
+        using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        if (surface is null)
+            return;
+
+        surface.Canvas.Clear(SKColors.White);
+        view.Render(new RenderContext(surface.Canvas, 1));
+
+        using var image = surface.Snapshot();
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var file = File.Create(Path.Combine(dir, "skin3d.png"));
+        data.SaveTo(file);
+        Console.Error.WriteLine("[png] skin3d → " + Path.Combine(dir, "skin3d.png"));
     }
 
     /// <summary>
@@ -747,6 +779,7 @@ public sealed class Shell
         AddNav(_navHost, "downloadCenter", "下载任务", IconPaths.Clock);
         AddNav(_navHost, "multiplayer", "多人", IconPaths.Users);
         AddNav(_navHost, "p2p", "P2P 直连", IconPaths.Globe);
+        AddNav(_navHost, "voice", "P2P 语音", IconPaths.Mic);
 
         AddNav(_navBottom, "settings", "设置", IconPaths.Gear);
 
@@ -798,6 +831,7 @@ public sealed class Shell
         "downloadCenter" => new DownloadCenterPage(),
         "multiplayer" => new MultiplayerPage(),
         "p2p" => new VibrancyLinkPage(),
+        "voice" => new VoicePage(),
         "settings" => new SettingsPage(),
         "versions" => new VersionsPage(),
         "download" => new DownloadPage(),
@@ -3011,19 +3045,44 @@ public sealed class Shell
         stack.Add(new TextBlock($"皮肤 · {displayName}", theme.FontSubtitle, bold: true));
         stack.Add(new TextBlock($"账户类型：{type}", 12) { Foreground = theme.TextTertiary });
 
+        var slimCheck = new CheckBox("细手臂（Alex）模型") { Margin = new Thickness(0, 2, 0, 0) };
+        var preview3D = new SkinPreview3D { Width = 210, Height = 260 };
         var preview = new Image
         {
             SourcePath = SkinService.FrontViewPath(uuid),
-            Width = 96,
-            Height = 192,
+            Width = 72,
+            Height = 144,
             Stretch = ImageStretch.Uniform
         };
 
-        stack.Add(new Border(preview, 14, 10)
+        var previewRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 14,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+
+        previewRow.Add(new Border(preview3D, 14, 6)
         {
             Background = theme.Sunken,
             HorizontalAlignment = HAlign.Left
         });
+
+        var side = new StackPanel { Spacing = 8 };
+        side.Add(new TextBlock("拖动画面可旋转 3D 视角", 12)
+        {
+            Foreground = theme.TextTertiary,
+            Wrap = TextWrap.Wrap
+        });
+        side.Add(new Border(preview, 10, 6)
+        {
+            Background = theme.Sunken,
+            HorizontalAlignment = HAlign.Left
+        });
+        side.Add(slimCheck);
+        previewRow.Add(side);
+
+        stack.Add(previewRow);
 
         var actions = new StackPanel
         {
@@ -3044,9 +3103,16 @@ public sealed class Shell
 
         void RefreshPreview()
         {
+            var full = SkinService.FullSkinPath(uuid);
+            var bytes = File.Exists(full) ? File.ReadAllBytes(full) : SkinService.TryReadDefaultSteveSkin();
+            preview3D.SetSkin(bytes, slimCheck.IsChecked);
+
             preview.SourcePath = null;
             preview.SourcePath = SkinService.FrontViewPath(uuid);
         }
+
+        slimCheck.Changed += _ => RefreshPreview();
+        RefreshPreview();
 
         actions.Add(new Button("选择图片…", ButtonKind.Standard) { MinWidth = 104 }.Tap(async () =>
         {
@@ -3089,7 +3155,7 @@ public sealed class Shell
             Background = theme.OverlaySurface.WithAlpha(170),
             BorderBrush = theme.Hairline,
             BorderThickness = new Thickness(1),
-            MaxWidth = 520,
+            MaxWidth = 640,
             HorizontalAlignment = HAlign.Center,
             VerticalAlignment = VAlign.Center
         };

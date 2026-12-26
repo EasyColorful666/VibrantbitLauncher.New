@@ -33,6 +33,9 @@ namespace VibrantbitLauncher.Services
         /// <summary>VibrancyLink P2P 直连联机（DI 单例）。</summary>
         public static VibrancyLinkService? VibrancyLink { get; set; }
 
+        /// <summary>独立 P2P 语音房（DI 单例，与游戏联机房分离）。</summary>
+        public static VoiceLinkService? VoiceLink { get; set; }
+
         /// <summary>外壳：切页 / 打开内嵌浮层。</summary>
         public static Shell? Shell { get; set; }
 
