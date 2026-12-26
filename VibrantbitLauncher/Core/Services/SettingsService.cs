@@ -200,8 +200,8 @@ namespace VibrantbitLauncher.Services
         /// <summary>背景模式：None（无）/ Color（纯色）/ Image（图片或内置壁纸）/ Dynamic（动态壁纸）。</summary>
         public string BackgroundMode { get; set; } = "None";
 
-        /// <summary>动态壁纸：内置 id（grid 网格扭曲 / flow 流光）或动图文件（GIF / 动态 WebP）的绝对路径。旧存档里的 aurora / nebula 会并回流光。</summary>
-        public string DynamicWallpaperId { get; set; } = "grid";
+        /// <summary>动态壁纸：内置 id（flow 流光）或动图文件（GIF / 动态 WebP）的绝对路径。旧存档里的 aurora / nebula / grid / video 会并回流光。</summary>
+        public string DynamicWallpaperId { get; set; } = "flow";
 
         /// <summary>
         /// 主题色是否自动跟随壁纸：从当前壁纸（内置 / 自定义图片 / 动态壁纸）里识别主色。
@@ -324,6 +324,24 @@ namespace VibrantbitLauncher.Services
         /// 密钥 / 身份 / 虚拟 IP 都沿用，不需要重新加入。
         /// </summary>
         public bool KeepMultiplayerAlive { get; set; } = true;
+
+        // ===== 联机（VibrancyLink P2P 直连） =====
+
+        /// <summary>
+        /// VibrancyLink 信令（会合）服务器地址。
+        /// 留空 = 使用内置固定地址（不在界面展示）；玩家自填则覆盖，兼容 wss:// 与 host:port。
+        /// 只换地址候选，不转游戏流量。
+        /// </summary>
+        public string P2pSignalingServer { get; set; } = string.Empty;
+
+        /// <summary>房主侧上次使用的联机码（V/ 前缀）。</summary>
+        public string P2pHostCode { get; set; } = string.Empty;
+
+        /// <summary>房客侧上次填入的联机码（V/ 前缀）。</summary>
+        public string P2pGuestCode { get; set; } = string.Empty;
+
+        /// <summary>P2P 页上次选的身份：true = 房主。</summary>
+        public bool P2pIsHost { get; set; } = true;
 
         /// <summary>
         /// 点窗口右上角关闭时收进系统托盘而不是退出程序（默认开）。
@@ -478,6 +496,16 @@ namespace VibrantbitLauncher.Services
             MainWindowViewModel.MainModel.MinecraftFolder = Current.MinecraftFolder;
             MainWindowViewModel.MainModel.JavaPath = string.IsNullOrEmpty(Current.JavaPath) ? null : Current.JavaPath;
             MainWindowViewModel.MainModel.IsMicrosoftAccount = Current.IsMicrosoftAccount;
+
+            // 内置固定会合地址不在界面展示；旧版本把默认地址写进了配置，这里把所有内置/历史地址归一化为空（走内置）
+            var savedServer = Current.P2pSignalingServer?.Trim() ?? string.Empty;
+            if (savedServer.Length == 0
+                || savedServer.StartsWith("vibrancylink.", StringComparison.OrdinalIgnoreCase)
+                || savedServer.Contains("://vibrancylink.", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(savedServer, VibrancyLinkService.DefaultSignalingServer, StringComparison.OrdinalIgnoreCase))
+            {
+                Current.P2pSignalingServer = string.Empty;
+            }
 
             // 旧配置的「下载线程数」拆成「并发文件数 + 分块数」（1.0.9.8）
             MigrateLegacyDownloadSettings();

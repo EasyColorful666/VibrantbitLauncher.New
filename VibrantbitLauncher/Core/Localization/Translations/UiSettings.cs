@@ -174,12 +174,11 @@ internal static class UiSettings
         d["跟随壁纸主题色"] = "Match accent to wallpaper";
         d["自动从当前壁纸（含动态壁纸）里挑主色当强调色，换壁纸后重新识别"] =
             "Automatically pick the dominant color of the current wallpaper (live ones included) as the accent, and read it again whenever the wallpaper changes";
-        d["网格扭曲"] = "Grid distortion";
         d["流光"] = "Flow";
         d["选择动图…"] = "Choose animation…";
         d["动图：{0}"] = "Animation: {0}";
-        d["内置网格扭曲 / 流光，也可以选本地 GIF 或动态 WebP"] =
-            "Built-in Grid Distortion / Flow, or pick a local GIF or animated WebP";
+        d["内置流光，也可以选本地 GIF 或动态 WebP"] =
+            "Built-in Flow, or pick a local GIF or animated WebP";
         d["动态壁纸已更换"] = "Live wallpaper changed";
 
         // ===== 设置 · 动效 =====

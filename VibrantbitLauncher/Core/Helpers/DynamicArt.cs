@@ -7,7 +7,7 @@ namespace VibrantbitLauncher.Helpers;
 ///
 /// <para>
 /// 不做视频解码：「流光」是纯 SkiaSharp 的渐变与光带，每帧只画一块底色和几条线性渐变，
-/// 软件渲染也能跑；「网格扭曲」的仿真与绘制在 <see cref="DynamicWallpaper"/> 里（要跟着指针动），
+/// 软件渲染也能跑；用户挑的本地动图（GIF / 动态 WebP）由 <see cref="DynamicWallpaper"/> 逐帧解码。
 /// 这里只负责 id / 名字 / 取色样张。主题色识别会把一帧样张当真壁纸来取色
 /// （见 <see cref="WallpaperTheme"/>），不是写死的。
 /// </para>
@@ -17,21 +17,17 @@ public static class DynamicArt
     /// <summary>内置动态壁纸表：id（写进设置）与设置页里的名字。</summary>
     public static readonly (string Id, string Name)[] Builtins =
     {
-        ("grid", "网格扭曲"),
         ("flow", "流光"),
     };
 
-    /// <summary>网格扭曲壁纸要扭的那张图：Shell 每次刷背景时同步过来（图片壁纸路径或默认壁纸）。</summary>
-    public static string? GridImagePath;
-
-    public const string DefaultId = "grid";
+    public const string DefaultId = "flow";
 
     /// <summary>是不是内置动态壁纸的 id。</summary>
-    public static bool IsBuiltin(string? id) => id is "grid" or "flow";
+    public static bool IsBuiltin(string? id) => id is "flow";
 
     /// <summary>
     /// 把配置里存的值规整成「内置 id」或「动图文件路径」。
-    /// 旧版存过的极光 / 星云已经下架，统一并回流光；认不回来就当文件路径。
+    /// 旧版存过的极光 / 星云 / 网格扭曲 / 视频壁纸已经下架，统一并回流光；认不回来就当文件路径。
     /// </summary>
     public static string Resolve(string? raw)
     {
@@ -39,7 +35,8 @@ public static class DynamicArt
             return DefaultId;
 
         var value = raw.Trim();
-        if (value is "aurora" or "nebula" or "极光" or "星云")
+        if (value is "aurora" or "nebula" or "grid" or "video"
+            or "极光" or "星云" or "网格扭曲" or "视频壁纸")
             return "flow";
 
         if (IsBuiltin(value))
@@ -71,7 +68,7 @@ public static class DynamicArt
         return string.IsNullOrEmpty(file) ? value : file;
     }
 
-    /// <summary>画一帧。尺寸是逻辑像素，时间单位秒。网格扭曲不走这里（要仿真状态，见 DynamicWallpaper）。</summary>
+    /// <summary>画一帧。尺寸是逻辑像素，时间单位秒。</summary>
     public static void Paint(SKCanvas canvas, string? raw, float w, float h, double time)
     {
         if (w < 2 || h < 2)
@@ -94,26 +91,9 @@ public static class DynamicArt
         var canvas = surface.Canvas;
         canvas.Clear(SKColors.Black);
 
-        // 网格扭曲的主色调就是它扭的那张图：直接把图 cover 到样张上取色，
-        // 图缺失才退回流光的深底色。
-        if (Resolve(raw) == "grid")
-        {
-            using var stream = WallpaperTheme.OpenSource(GridImagePath ?? string.Empty);
-            using var bitmap = stream is null ? null : SKBitmap.Decode(stream);
-            if (bitmap is not null)
-            {
-                var scale = Math.Max(width / (float)bitmap.Width, height / (float)bitmap.Height);
-                var drawW = bitmap.Width * scale;
-                var drawH = bitmap.Height * scale;
-                canvas.DrawBitmap(bitmap, SKRect.Create((width - drawW) / 2, (height - drawH) / 2, drawW, drawH));
-                using var image = surface.Snapshot();
-                return SKBitmap.FromImage(image);
-            }
-        }
-
         Paint(canvas, raw, width, height, 7.3);
-        using var fallback = surface.Snapshot();
-        return SKBitmap.FromImage(fallback);
+        using var image = surface.Snapshot();
+        return SKBitmap.FromImage(image);
     }
 
     /// <summary>流光光带：颜色 / 相位 / 速度 / 纵向位置 / 高度（占高比）。</summary>

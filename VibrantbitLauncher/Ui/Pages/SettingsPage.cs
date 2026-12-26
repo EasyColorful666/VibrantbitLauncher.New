@@ -107,6 +107,45 @@ public sealed class SettingsPage : ShellPage
     private ListView _categoryList = null!;
     private StackPanel _host = null!;
 
+    /// <summary>
+    /// 背景类型 / 内置壁纸 / 动态壁纸三处控件共用一份配置：任一处改了都统一回写另外两处。
+    /// 每次重建分类内容时清空，避免旧控件被继续回写。
+    /// </summary>
+    private readonly List<Action> _backgroundSyncers = new();
+    private bool _syncingBackground;
+
+    private void SyncBackgroundControls()
+    {
+        if (_syncingBackground)
+            return;
+
+        _syncingBackground = true;
+        try
+        {
+            foreach (var sync in _backgroundSyncers)
+                sync();
+        }
+        finally
+        {
+            _syncingBackground = false;
+        }
+    }
+
+    private void ApplyBackgroundMode(string mode)
+    {
+        var settings = SettingsService.Current;
+        if (settings.BackgroundMode == mode)
+        {
+            SyncBackgroundControls();
+            return;
+        }
+
+        settings.BackgroundMode = mode;
+        SettingsService.Save();
+        SettingsService.ApplyBackground();
+        SyncBackgroundControls();
+    }
+
     public SettingsPage()
     {
         Load("Ui.Pages.SettingsPage.xaml");
@@ -438,25 +477,29 @@ public sealed class SettingsPage : ShellPage
         background.Rows.Add(new RowDef("背景类型", "不要背景就是纯白，最省一点显存",
             () => Segment(BackgroundLabels, IndexOf(BackgroundKeys, settings.BackgroundMode), i =>
             {
-                settings.BackgroundMode = BackgroundKeys[i];
-                SettingsService.Save();
-                SettingsService.ApplyBackground();
-            }), "背景 壁纸 纯色 图片"));
+                if (_syncingBackground)
+                    return;
+                ApplyBackgroundMode(BackgroundKeys[i]);
+            }, buttons => _backgroundSyncers.Add(() =>
+            {
+                var selected = IndexOf(BackgroundKeys, SettingsService.Current.BackgroundMode);
+                for (var i = 0; i < buttons.Length; i++)
+                    buttons[i].IsChecked = i == selected;
+            })), "背景 壁纸 纯色 图片"));
 
         background.Rows.Add(new RowDef("内置壁纸", "四张随程序带的内置背景", () =>
         {
             var names = new List<string>(WallpaperNames) { "自定义图片…" };
-            var current = Array.FindIndex(WallpaperPaths, p => string.Equals(p, settings.BackgroundImagePath, StringComparison.OrdinalIgnoreCase));
 
             var combo = new ComboBox { Width = 180 };
             foreach (var name in names)
                 combo.Items.Add(name);
 
-            combo.SelectedIndex = current >= 0 ? current
-                : string.IsNullOrEmpty(settings.BackgroundImagePath) ? 0
-                : names.Count - 1;
             combo.SelectionChanged += async i =>
             {
+                if (_syncingBackground)
+                    return;
+
                 if (i < 0 || i >= WallpaperPaths.Length)
                 {
                     var path = AppServices.FilePicker is { } picker
@@ -464,27 +507,36 @@ public sealed class SettingsPage : ShellPage
                         : null;
 
                     if (string.IsNullOrWhiteSpace(path))
+                    {
+                        SyncBackgroundControls();
                         return;
+                    }
 
                     settings.BackgroundImagePath = path;
-                    settings.BackgroundMode = "Image";
-                    SettingsService.Save();
-                    SettingsService.ApplyBackground();
+                    ApplyBackgroundMode("Image");
                     Toast("背景已更换");
                     return;
                 }
 
                 settings.BackgroundImagePath = WallpaperPaths[i];
-                settings.BackgroundMode = "Image";
-                SettingsService.Save();
-                SettingsService.ApplyBackground();
+                ApplyBackgroundMode("Image");
             };
+
+            // 从配置回写下拉：自定义路径显示「自定义图片…」，没设过则默认第一张
+            _backgroundSyncers.Add(() =>
+            {
+                var path = SettingsService.Current.BackgroundImagePath;
+                var current = Array.FindIndex(WallpaperPaths, p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+                combo.SelectedIndex = current >= 0 ? current
+                    : string.IsNullOrEmpty(path) ? 0
+                    : names.Count - 1;
+            });
 
             return Row("内置壁纸", "四张随程序带的内置背景", combo);
         }, "壁纸 背景 图片 更换"));
 
-        background.Rows.Add(new RowDef("动态壁纸", "内置网格扭曲 / 流光，也可以选本地 GIF 或动态 WebP",
-            () => DynamicWallpaperRow(), "动态壁纸 动图 gif webp 网格扭曲 流光 动画"));
+        background.Rows.Add(new RowDef("动态壁纸", "内置流光，也可以选本地 GIF 或动态 WebP",
+            () => DynamicWallpaperRow(), "动态壁纸 动图 gif webp 流光 动画"));
 
         background.Rows.Add(new RowDef("背景不透明度", "壁纸压得越透，界面上的字越清楚",
             () => Slider(settings.BackgroundImageOpacity * 100, 10, 100, 5, v => $"{v:0}%",
@@ -846,6 +898,7 @@ public sealed class SettingsPage : ShellPage
 
     private void ShowCategory(CategoryDef category)
     {
+        _backgroundSyncers.Clear();
         _host.Clear();
 
         foreach (var section in category.Sections)
@@ -856,6 +909,9 @@ public sealed class SettingsPage : ShellPage
             _host.Add(BuildSection(section));
         }
 
+        // 控件都建好后统一回写一次初值：背景类型与两个壁纸下拉必须一进页面就一致
+        SyncBackgroundControls();
+
         // 换分类 = 换一整页设置：新内容淡入 + 上浮，不然就是"啪"地换了一屏字。
         _fade.Play(_host);
     }
@@ -864,6 +920,7 @@ public sealed class SettingsPage : ShellPage
     {
         // 搜索是逐字触发的，每敲一个键都播 220ms 淡入会闪得没法用 —— 直接落定。
         _fade.Land();
+        _backgroundSyncers.Clear();
         _host.Clear();
 
         var matched = new List<CategoryDef>();
@@ -898,6 +955,8 @@ public sealed class SettingsPage : ShellPage
             empty.Margin = new Thickness(4, 8, 0, 0);
             _host.Add(empty);
         }
+
+        SyncBackgroundControls();
     }
 
     private Element BuildSection(SectionDef section)
@@ -1007,7 +1066,7 @@ public sealed class SettingsPage : ShellPage
 
     /// <summary>分段胶囊：三选一用一串并排的胶囊，比下拉框少一次点击。</summary>
     /// <summary>分段胶囊（sunken 底 + 白底选中项）。启动页「外观」卡也复用这一套。</summary>
-    internal static Element Segment(string[] labels, int index, Action<int> apply)
+    internal static Element Segment(string[] labels, int index, Action<int> apply, Action<RadioButton[]>? capture = null)
     {
         var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         var buttons = new List<RadioButton>();
@@ -1039,6 +1098,7 @@ public sealed class SettingsPage : ShellPage
         }
 
         buttons[Math.Clamp(index, 0, buttons.Count - 1)].IsChecked = true;
+        capture?.Invoke(buttons.ToArray());
 
         var bar = new Border { Child = strip, CornerRadius = 999, Padding = new Thickness(2) };
         bar.AddClass("sunken");
@@ -1169,35 +1229,25 @@ public sealed class SettingsPage : ShellPage
         return strip;
     }
 
-    private static Element DynamicWallpaperRow()
+    private Element DynamicWallpaperRow()
     {
         var settings = SettingsService.Current;
-        var current = DynamicArt.Resolve(settings.DynamicWallpaperId);
-        var isFile = DynamicArt.IsFile(current);
-        var builtinIndex = Array.FindIndex(DynamicArt.Builtins, b => b.Id == current);
 
         var combo = new ComboBox { Width = 200, Placeholder = "选择动态壁纸" };
         foreach (var art in DynamicArt.Builtins)
             combo.Items.Add(art.Name);
         combo.Items.Add("选择动图…");
 
-        var previousIndex = isFile ? -1 : (builtinIndex >= 0 ? builtinIndex : 0);
-        if (isFile)
-            combo.Placeholder = $"动图：{Path.GetFileName(current)}";
-        combo.SelectedIndex = previousIndex;
-
         var reverting = false;
         combo.SelectionChanged += async i =>
         {
-            if (reverting)
+            if (reverting || _syncingBackground)
                 return;
 
             if (i >= 0 && i < DynamicArt.Builtins.Length)
             {
                 settings.DynamicWallpaperId = DynamicArt.Builtins[i].Id;
-                settings.BackgroundMode = "Dynamic";
-                SettingsService.Save();
-                SettingsService.ApplyBackground();
+                ApplyBackgroundMode("Dynamic");
                 return;
             }
 
@@ -1210,21 +1260,27 @@ public sealed class SettingsPage : ShellPage
 
             if (string.IsNullOrWhiteSpace(path))
             {
-                // 取消选择：把下拉框还原到原来的项，别再触发一次回调
-                reverting = true;
-                combo.SelectedIndex = previousIndex;
-                reverting = false;
+                // 取消选择：把下拉框还原到当前配置，别再触发一次回调
+                SyncBackgroundControls();
                 return;
             }
 
             settings.DynamicWallpaperId = path;
-            settings.BackgroundMode = "Dynamic";
-            SettingsService.Save();
-            SettingsService.ApplyBackground();
+            ApplyBackgroundMode("Dynamic");
             Toast("动态壁纸已更换");
         };
 
-        return Row("动态壁纸", "内置网格扭曲 / 流光，也可以选本地 GIF 或动态 WebP", combo);
+        // 背景类型 / 内置壁纸改了之后，这里也跟着回到当前生效的动态壁纸
+        _backgroundSyncers.Add(() =>
+        {
+            var current = DynamicArt.Resolve(SettingsService.Current.DynamicWallpaperId);
+            var isFile = DynamicArt.IsFile(current);
+            var builtinIndex = Array.FindIndex(DynamicArt.Builtins, b => b.Id == current);
+            combo.Placeholder = isFile ? $"动图：{Path.GetFileName(current)}" : "选择动态壁纸";
+            combo.SelectedIndex = isFile ? -1 : (builtinIndex >= 0 ? builtinIndex : 0);
+        });
+
+        return Row("动态壁纸", "内置流光，也可以选本地 GIF 或动态 WebP", combo);
     }
 
     private static Element AccentSwatchesRow()
