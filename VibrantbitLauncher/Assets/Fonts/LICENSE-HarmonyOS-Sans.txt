@@ -1,0 +1,9 @@
+HarmonyOS Sans SC
+Copyright 2021 Huawei Device Co., Ltd. All Rights Reserved.
+
+本启动器随包内置 HarmonyOS Sans SC（Regular / Bold）字形子集，仅用于界面文字渲染。
+字体来源：华为官方发布的 HarmonyOS Sans 字体，遵循华为「HarmonyOS Sans 字体许可协议」
+（免费商用、可随软件分发，版权归华为技术有限公司所有）。
+
+字体文件经过子集裁切，覆盖 GB2312 全量汉字与启动器界面文案字符。
+完整字体与许可说明请见华为开发者官网 HarmonyOS Sans 页面。

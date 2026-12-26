@@ -15,6 +15,7 @@ public static class Fonts
 {
     private static readonly string[] CandidateFamilies =
     {
+        "HarmonyOS Sans SC",
         "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI Variable Text", "Segoe UI",
         "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Source Han Sans CN",
         "PingFang SC", "Hiragino Sans GB", "WenQuanYi Micro Hei", "DejaVu Sans", "Arial"
@@ -177,20 +178,20 @@ public static class Fonts
     /// </summary>
     public static SKTypeface GetTypefaceFor(bool bold, string? text)
     {
-        var probe = PickProbe(text);
-        if (probe == '\0')
-            return GetTypeface(bold);
+        var primary = GetTypeface(bold);
+        if (PreferBundled && _bundled is not null)
+            return bold ? _bundledBold ?? _bundled : _bundled;
 
-        var key = (bold, probe);
+        // 逐字验一遍：只看第一个汉字会漏掉「下载中心」里主字体缺「载」这类情况
+        var missing = PickMissingProbe(primary, text);
+        if (missing == '\0')
+            return primary;
+
+        var key = (bold, missing);
         if (TextCache.TryGetValue(key, out var cached))
             return cached;
 
-        var primary = GetTypeface(bold);
-        var resolved = primary;
-
-        if (!CanRender(primary, probe))
-            resolved = ResolveFallback(bold, probe) ?? primary;
-
+        var resolved = ResolveFallback(bold, missing) ?? primary;
         TextCache[key] = resolved;
         return resolved;
     }
@@ -256,15 +257,16 @@ public static class Fonts
         return _installedFamilies;
     }
 
-    /// <summary>这段文字里第一个能当"样本"的汉字；没有汉字返回 <c>\0</c>。</summary>
-    private static char PickProbe(string? text)
+    /// <summary>这段文字里主字体画不出的第一个汉字；都能画返回 <c>\0</c>。</summary>
+    private static char PickMissingProbe(SKTypeface primary, string? text)
     {
         if (string.IsNullOrEmpty(text))
             return '\0';
 
+        using var font = new SKFont(primary, 16);
         foreach (var ch in text)
         {
-            if (IsIdeograph(ch))
+            if (IsIdeograph(ch) && font.GetGlyph(ch) == 0)
                 return ch;
         }
 

@@ -1,3 +1,5 @@
+using System.Collections;
+
 namespace Vibrant.UI;
 
 /// <summary>
@@ -128,6 +130,23 @@ public class ListView : Element
         // 页面进场那一刻列表通常还是空的（版本列表、搜索结果都是异步拉回来的），
         // 那一次入场动效根本没有行可播；数据到位后是"啪"地糊上来一整页。
         // 追加分页（本来就有行）不重播，否则每次翻页都要晃一遍。
+        if (wasEmpty && Items.Count > 0 && !Motion.Instant)
+            PlayFlyIn();
+    }
+
+    /// <summary>
+    /// 只在末尾追加条目：保留已实化行、滚动位置与当前入场进度，不重播飞入动效。
+    /// 分页加载用它代替 <see cref="Refresh"/>，避免每来一页都把整张表推倒重建。
+    /// </summary>
+    public void AppendItems(IEnumerable items)
+    {
+        var wasEmpty = _lastItemCount == 0;
+        foreach (var item in items)
+            Items.Add(item);
+
+        _lastItemCount = Items.Count;
+        UpdateLayout();
+
         if (wasEmpty && Items.Count > 0 && !Motion.Instant)
             PlayFlyIn();
     }

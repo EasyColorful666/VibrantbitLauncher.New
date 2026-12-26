@@ -36,6 +36,12 @@ public sealed class DownloadResourcesPage : ShellPage
     /// <summary>已经排了一次重建，别重复排队。</summary>
     private bool _tagsRefillQueued;
 
+    /// <summary>已经排了一次列表同步，别重复排队。</summary>
+    private bool _syncQueued;
+    private NotifyCollectionChangedEventArgs? _pendingChange;
+    private bool _visible = true;
+    private bool _bound = true;
+
     public DownloadResourcesPage()
     {
         Load("Ui.Pages.DownloadResourcesPage.xaml", _vm);
@@ -70,7 +76,7 @@ public sealed class DownloadResourcesPage : ShellPage
 
         // 标签候选是「来源 + 分类」的函数：换来源会整批换掉（CurseForge 的分类名和
         // Modrinth 的 slug 完全不是一套），所以下拉框要跟着重建，不能只填一次。
-        _vm.Tags.CollectionChanged += (_, _) => RefillTags();
+        _vm.Tags.CollectionChanged += OnTagsChanged;
 
         _tag.SelectionChanged += index =>
         {
@@ -92,12 +98,30 @@ public sealed class DownloadResourcesPage : ShellPage
 
     public void SetProjectType(string projectType) => _vm.SetProjectType(projectType);
 
-    public override void OnShown() => _ = _vm.RefreshAllAsync();
+    public override void OnShown()
+    {
+        _visible = true;
+        if (!_bound)
+        {
+            _vm.ModrinthMods.CollectionChanged += OnItemsChanged;
+            _vm.Tags.CollectionChanged += OnTagsChanged;
+            _vm.PropertyChanged += OnVmChanged;
+            _bound = true;
+        }
+
+        _ = _vm.RefreshAllAsync();
+    }
 
     public override void OnHidden()
     {
-        _vm.ModrinthMods.CollectionChanged -= OnItemsChanged;
-        _vm.PropertyChanged -= OnVmChanged;
+        _visible = false;
+        if (_bound)
+        {
+            _vm.ModrinthMods.CollectionChanged -= OnItemsChanged;
+            _vm.Tags.CollectionChanged -= OnTagsChanged;
+            _vm.PropertyChanged -= OnVmChanged;
+            _bound = false;
+        }
     }
 
     /// <summary>切回本分类 / 进下载中心时刷新一次数据。</summary>
@@ -124,7 +148,33 @@ public sealed class DownloadResourcesPage : ShellPage
             box.Items.Add(item);
     }
 
-    private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) => SyncList();
+    private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        // 一页 20~40 条会连发几十次 Add，逐条 Clear+Add+Refresh 是 O(n²) 且反复重启
+        // 入场动效，加载下一页时直接卡帧。合并到下一帧只同步一次。
+        if (_syncQueued)
+        {
+            if (e.Action != NotifyCollectionChangedAction.Add
+                || _pendingChange is null
+                || _pendingChange.Action != NotifyCollectionChangedAction.Add)
+                _pendingChange = new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset);
+
+            return;
+        }
+
+        _syncQueued = true;
+        _pendingChange = e;
+        Ui.Dispatcher.Post(() =>
+        {
+            _syncQueued = false;
+            var change = _pendingChange;
+            _pendingChange = null;
+            if (_visible)
+                SyncList(change);
+        });
+    }
+
+    private void OnTagsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefillTags();
 
     /// <summary>重建「标签」下拉（VM 换了来源或分类时会整批替换候选项）。</summary>
     private void RefillTags()
@@ -138,6 +188,8 @@ public sealed class DownloadResourcesPage : ShellPage
         Ui.Dispatcher.Post(() =>
         {
             _tagsRefillQueued = false;
+            if (!_visible)
+                return;
 
             _refillingTags = true;
             try
@@ -174,17 +226,32 @@ public sealed class DownloadResourcesPage : ShellPage
         }
     }
 
-    private void SyncList()
+    private void SyncList(NotifyCollectionChangedEventArgs? change)
     {
         // 分页加载的续体会在后台追加上一页，这里同样取快照再同步，
         // 免得和「追加第 2 页」撞在一起抛 Collection was modified。
         var snapshot = _vm.ModrinthMods.ToList();
+        var oldCount = _list.Items.Count;
 
-        _list.Items.Clear();
-        foreach (var mod in snapshot)
-            _list.Items.Add(mod);
+        // 纯追加：只把新条目接在末尾，保留已实化行容器、滚动位置和入场进度
+        var appendOnly = change?.Action == NotifyCollectionChangedAction.Add
+            && oldCount > 0
+            && oldCount < snapshot.Count
+            && ReferenceEquals(_list.Items[0], snapshot[0]);
 
-        _list.Refresh();
+        if (appendOnly)
+        {
+            _list.AppendItems(snapshot.Skip(oldCount));
+        }
+        else
+        {
+            _list.Items.Clear();
+            foreach (var mod in snapshot)
+                _list.Items.Add(mod);
+
+            _list.Refresh();
+        }
+
         SyncStatus();
     }
 

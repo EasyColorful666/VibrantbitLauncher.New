@@ -38,7 +38,9 @@ namespace VibrantbitLauncher.ViewModels.Pages
         private ObservableCollection<MinecraftEntry> minecrafts = new ObservableCollection<MinecraftEntry>();
         private ObservableCollection<LocalVersion> minecraftVersions = new ObservableCollection<LocalVersion>();
         private ObservableCollection<string> javaVersions = new ObservableCollection<string>();
-        private readonly INotificationService _notification = AppServices.Notifications!;
+        // AppServices.Notifications 在 Shell.Start() 里才装配，而本 VM 会被 Program
+        // 的 Java 预热提前构造；不能在字段初始化器里捕获，必须按需读取。
+        private static INotificationService? Notification => AppServices.Notifications;
         string selectedVersion = "";
         private string accountName;
         private bool isRefreshing;
@@ -670,7 +672,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 JavaSetupProgress = 100;
                 JavaSetupMessage = $"Java {item.Version} 已就绪";
                 HideJavaSetup();
-                _notification.Success($"Java {item.Version} 安装完成", "Java");
+                Notification?.Success($"Java {item.Version} 安装完成", "Java");
 
                 return asyncJavas.FirstOrDefault(j => string.Equals(j.JavaPath, javaPath, StringComparison.OrdinalIgnoreCase))
                        ?? allJavas.FirstOrDefault(j => string.Equals(j.JavaPath, javaPath, StringComparison.OrdinalIgnoreCase))
@@ -680,7 +682,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
             {
                 diag("Java auto install cancelled");
                 HideJavaSetup();
-                _notification.Show("已取消自动下载，可在「Java」页手动安装", "Java");
+                Notification?.Show("已取消自动下载，可在「Java」页手动安装", "Java");
                 return null;
             }
             catch (Exception ex)
@@ -689,7 +691,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 Serilog.Log.Error(ex, "自动安装 Java {Major} 失败", major);
 
                 FailJavaSetup(DescribeJavaSetupFailure(ex));
-                _notification.Error("自动安装 Java 失败，可以手动下载安装", "Java");
+                Notification?.Error("自动安装 Java 失败，可以手动下载安装", "Java");
                 return null;
             }
         }
@@ -779,7 +781,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 }
                 catch (Exception ex)
                 {
-                    Ui.Invoke(() => _notification.Error($"无法获取本地版本: {ex.Message}"));
+                    Ui.Invoke(() => Notification?.Error($"无法获取本地版本: {ex.Message}"));
                 }
             });
 
@@ -878,7 +880,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 }
                 catch (Exception ex)
                 {
-                    Ui.Invoke(() => _notification.Error($"无法刷新本地版本: {ex.Message}"));
+                    Ui.Invoke(() => Notification?.Error($"无法刷新本地版本: {ex.Message}"));
                 }
                 finally
                 {
@@ -903,7 +905,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
         {
             if (string.IsNullOrEmpty(McVersion))
             {
-                _notification.Error("请选择一个版本");
+                Notification?.Error("请选择一个版本");
                 return;
             }
 
@@ -918,7 +920,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
         {
             if (string.IsNullOrEmpty(McVersion))
             {
-                _notification.Error("请选择一个版本");
+                Notification?.Error("请选择一个版本");
                 return;
             }
 
@@ -931,7 +933,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
                 catch (Exception ex)
                 {
                     Serilog.Log.Error(ex, "打开实例工具箱失败");
-                    _notification.Error($"无法打开工具箱：{ex.Message}");
+                    Notification?.Error($"无法打开工具箱：{ex.Message}");
                 }
                 await Task.CompletedTask;
             });
@@ -1289,6 +1291,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
             catch (Exception ex)
             {
                 Diag($"Unhandled: {ex.GetType().Name}: {ex.Message}\n{ex.StackTrace}");
+                Serilog.Log.Error(ex, "[启动] 启动失败: {Version}", McVersion);
                 ShowError($"启动失败: {ex.Message}");
                 lock (launchingVersions) { launchingVersions.Remove(McVersion); }
             }
@@ -2214,12 +2217,17 @@ namespace VibrantbitLauncher.ViewModels.Pages
             });
         }
 
-        private void ShowError(string msg) =>
-            _notification.Error(msg);
+        private void ShowError(string msg)
+        {
+            if (Notification is { } notification)
+                notification.Error(msg);
+            else
+                Serilog.Log.Error("[启动] {Message}", msg);
+        }
 
-        private void ShowInfo(string msg) => _notification.Show(msg, "提示");
+        private void ShowInfo(string msg) => Notification?.Show(msg, "提示");
 
-        private void ShowSuccess(string msg) => _notification.Success(msg);
+        private void ShowSuccess(string msg) => Notification?.Success(msg);
 
         /// <summary>
         /// 游戏输出的落地文件（启动器目录下的 log.txt）。

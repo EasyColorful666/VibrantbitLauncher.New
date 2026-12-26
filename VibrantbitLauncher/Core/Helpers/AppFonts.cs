@@ -3,30 +3,23 @@ using SkiaSharp;
 namespace VibrantbitLauncher.Helpers;
 
 /// <summary>
-/// 包内字体兜底。
+/// 包内字体：只内置 HarmonyOS Sans SC（鸿蒙 SC），不依赖系统安装中文字体。
 ///
 /// <para>
-/// Windows 10 起中日韩字体是「可选功能」，英文版 / 精简版系统上一个中文字体都没有，
-/// 现象是整窗中文变方块、英文正常。所以随包带一份裁到 GBK 全量的 Noto Sans SC，
-/// 系统缺中文字体时顶上；系统有就用系统的（更贴合各平台观感）。
+/// Windows 10 起中日韩字体是「可选功能」，英文版 / 精简版 / 只装了部分字体包的系统上
+/// 会出现「下载中心」里的「载」变方块这类缺字现象。随包只带一份裁到 GB2312 全量 +
+/// 界面全部文案字符的 HarmonyOS Sans SC（Regular / Bold），并默认优先使用它，
+/// 保证任何电脑上中文观感一致且绝不缺字。
 /// </para>
 ///
 /// <para>
-/// <b>不能拿「系统有没有中文字体」来决定要不要加载这一份</b>：
-/// <c>SKTypeface.FromFamilyName</c> 走 GDI（会做字体替换），排版用的是
-/// <c>SKFontManager.MatchFamily</c>（DirectWrite，严格）—— 在只装了部分字体包的机器上，
-/// 前者说"我有微软雅黑"，后者一个都挑不到，最后落到 Segoe UI，整屏方块。
-/// 现在改成**无条件加载**，由 <see cref="Vibrant.UI.Fonts.GetTypeface"/> 逐字形验证后决定用谁：
-/// 系统字体真能画汉字就用系统的，画不出才换这一份。多占 1.6 MB 内存，换"绝不方块"。
-/// </para>
-///
-/// <para>
-/// 排障开关：<c>VBL_FONT=builtin</c> 强制用内置，<c>VBL_FONT=system</c> 强制用系统。
+/// 排障开关：<c>VBL_FONT=system</c> 回退到系统字体；<c>VBL_FONT=builtin</c> 等同默认。
 /// </para>
 /// </summary>
 public static class AppFonts
 {
-    private const string BundledFile = "NotoSansSC-Subset.otf";
+    private const string BundledFile = "HarmonyOS_Sans_SC_Regular.ttf";
+    private const string BundledBoldFile = "HarmonyOS_Sans_SC_Bold.ttf";
 
     /// <summary>按需把包内字体注入渲染层。找不到文件时静默跳过。</summary>
     public static void LoadBundled()
@@ -45,33 +38,24 @@ public static class AppFonts
 
         try
         {
-            SKTypeface? typeface;
+            var regular = LoadTypeface(BundledFile);
+            var bold = LoadTypeface(BundledBoldFile);
 
-            if (File.Exists(path))
-            {
-                typeface = SKTypeface.FromFile(path);
-            }
-            else
-            {
-                // 单文件发布：字体嵌在 exe 里，磁盘上没有这个文件
-                using var stream = EmbeddedAssets.Open($"Assets/Fonts/{BundledFile}");
-                typeface = stream is null ? null : Parse(stream);
-            }
-
-            if (typeface is null)
+            if (regular is null)
             {
                 Serilog.Log.Warning("内置字体无法解析：{Path}", path);
                 return;
             }
 
-            if (!Fonts.CanRenderChinese(typeface))
+            if (!Fonts.CanRenderChinese(regular))
                 Serilog.Log.Warning("内置字体不含汉字字形，中文仍可能显示为方块");
 
-            Fonts.SetBundledTypeface(typeface, typeface);
-            Fonts.SetPreferBundled(string.Equals(mode, "builtin", StringComparison.OrdinalIgnoreCase));
+            Fonts.SetBundledTypeface(regular, bold ?? regular);
+            // 默认优先内置鸿蒙 SC：系统字体缺字 / 字体替换是朋友电脑上「下□中心」的根源
+            Fonts.SetPreferBundled(true);
 
             Serilog.Log.Information(
-                "界面字体：{Family}（内置兜底已加载；系统探测：{System}）",
+                "界面字体：{Family}（内置鸿蒙 SC 已加载；系统探测：{System}）",
                 Fonts.Describe(),
                 HasSystemChineseFont() ? "有中文字体" : "无中文字体");
         }
@@ -79,6 +63,17 @@ public static class AppFonts
         {
             Serilog.Log.Warning(ex, "加载内置中文字体失败");
         }
+    }
+
+    private static SKTypeface? LoadTypeface(string fileName)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts", fileName);
+        if (File.Exists(path))
+            return SKTypeface.FromFile(path);
+
+        // 单文件发布：字体嵌在 exe 里，磁盘上没有这个文件
+        using var stream = EmbeddedAssets.Open($"Assets/Fonts/{fileName}");
+        return stream is null ? null : Parse(stream);
     }
 
     /// <summary>
