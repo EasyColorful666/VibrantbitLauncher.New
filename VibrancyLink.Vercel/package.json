@@ -1,0 +1,24 @@
+{
+  "name": "vibrancylink-signaling",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "VibrancyLink 信令服务：WebSocket 会合 + Redis 跨实例转发，不转游戏流量",
+  "scripts": {
+    "dev": "tsx watch api/ws.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ioredis": "^5.4.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
