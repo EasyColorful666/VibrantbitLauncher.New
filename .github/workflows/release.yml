@@ -49,10 +49,11 @@ on:
 permissions:
   contents: read
 
-# 同一 ref 只保留最新一次运行。tag 发布绝不取消 —— 中途掐断会留下半个 Release。
+# 同一 ref 的多次推送排队依次执行，不取消进行中的运行：
+# 连续推送多个版本时，每次构建都能完整跑完并发布对应 Release，
+# 不会再出现「后面的 push 把前面的 run 全部 cancelled」的情况。
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   DOTNET_VERSION: '10.0.x'
