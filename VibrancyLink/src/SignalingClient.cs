@@ -31,6 +31,7 @@ public sealed class SignalingClient : IAsyncDisposable
 
     private ISignalingTransport? _transport;
     private CancellationTokenSource? _cts;
+    private bool _disposed;
 
     /// <summary>服务端眼里看到的本机公网映射（Vercel 版恒为空，客户端自己 STUN 测）。</summary>
     public string? MyMapping { get; private set; }
@@ -180,9 +181,12 @@ public sealed class SignalingClient : IAsyncDisposable
                 }
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;   // 房间主动清理，不是服务器掉线
+        }
         catch (OperationCanceledException)
         {
-            // 正常关闭
         }
         catch (IOException)
         {
@@ -191,7 +195,8 @@ public sealed class SignalingClient : IAsyncDisposable
         {
         }
 
-        Disconnected?.Invoke();
+        if (!ct.IsCancellationRequested && !_disposed)
+            Disconnected?.Invoke();
     }
 
     private static bool TryReadMessage(string line, out string kind, out JsonDocument doc)
@@ -239,6 +244,7 @@ public sealed class SignalingClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         try { _cts?.Cancel(); } catch { /* 已取消 */ }
         if (_transport is not null)
             await _transport.DisposeAsync().ConfigureAwait(false);

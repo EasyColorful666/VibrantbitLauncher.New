@@ -133,8 +133,95 @@ public static class StunClient
         return new StunProbeResult(found, isSymmetric, isCgnat);
     }
 
-    private static string TxIdHex(byte[] packet)
-        => Convert.ToHexString(packet.AsSpan(8, 12));
+    private static string TxIdHex(ReadOnlySpan<byte> packet)
+        => Convert.ToHexString(packet[8..20]);
+
+    /// <summary>
+    /// 只发不收：给已经占用了接收口的打洞循环用。
+    /// 响应由调用方在自己的接收循环里按 transaction id 交给 <see cref="TryParseResponse"/> 分拣，
+    /// 这样打洞期间永远只有一个 ReceiveFromAsync，不会漏掉对方的 HELLO/AUTH。
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> SendProbesOnSocketAsync(
+        Socket socket, CancellationToken ct, TimeSpan? timeout = null)
+    {
+        var budget = timeout ?? TimeSpan.FromSeconds(1.5);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(budget);
+
+        var ids = new List<string>();
+        foreach (var (host, port) in Servers)
+        {
+            if (cts.IsCancellationRequested)
+                break;
+
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(host).ConfigureAwait(false);
+                var ip = addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
+                if (ip is null)
+                    continue;
+
+                var packet = BuildRequest();
+                await socket.SendToAsync(packet, SocketFlags.None, new IPEndPoint(ip, port), cts.Token)
+                    .ConfigureAwait(false);
+                ids.Add(TxIdHex(packet));
+            }
+            catch (Exception ex) when (ex is SocketException or OperationCanceledException or IOException)
+            {
+                // 单个节点解析/发送失败不影响其他节点
+            }
+        }
+        return ids;
+    }
+
+    /// <summary>
+    /// 判断收到的数据报是不是本轮 STUN 请求的响应；是就把它从 <paramref name="pendingIds"/> 移除，
+    /// 并解析出公网映射（解析失败时 mapping 为 null，但返回 true 表示这个包已被认领）。
+    /// </summary>
+    public static bool TryParseResponse(
+        ReadOnlySpan<byte> buffer, ICollection<string> pendingIds, out string? mapping)
+    {
+        mapping = null;
+        if (buffer.Length < 20)
+            return false;
+
+        var id = TxIdHex(buffer);
+        if (!pendingIds.Remove(id))
+            return false;
+
+        if (BinaryPrimitives.ReadUInt16BigEndian(buffer[..2]) != BindingSuccess
+            || BinaryPrimitives.ReadUInt32BigEndian(buffer[4..8]) != MagicCookie)
+            return true;
+
+        var offset = 20;
+        while (offset + 4 <= buffer.Length)
+        {
+            var type = BinaryPrimitives.ReadUInt16BigEndian(buffer[offset..(offset + 2)]);
+            var size = BinaryPrimitives.ReadUInt16BigEndian(buffer[(offset + 2)..(offset + 4)]);
+            offset += 4;
+            if (offset + size > buffer.Length)
+                break;
+
+            if (type == XorMappedAddress && size >= 8 && buffer[offset + 1] == 0x01)
+            {
+                var port = BinaryPrimitives.ReadUInt16BigEndian(buffer[(offset + 2)..(offset + 4)])
+                           ^ (ushort)(MagicCookie >> 16);
+                var ip = BinaryPrimitives.ReadUInt32BigEndian(buffer[(offset + 4)..(offset + 8)])
+                         ^ MagicCookie;
+                mapping = $"{new IPAddress((uint)ip)}:{port}";
+                return true;
+            }
+            if (type == MappedAddress && size >= 8 && buffer[offset + 1] == 0x01)
+            {
+                var port = BinaryPrimitives.ReadUInt16BigEndian(buffer[(offset + 2)..(offset + 4)]);
+                mapping = $"{new IPAddress(buffer[(offset + 4)..(offset + 8)])}:{port}";
+                return true;
+            }
+
+            offset += (size + 3) & ~3;
+        }
+        return true;
+    }
 
     /// <summary>100.64.0.0/10 是运营商级 NAT 的标志，此外还包括常见私网段。</summary>
     private static bool IsPrivateMapping(string ipText)

@@ -30,6 +30,7 @@ public sealed class VibrancyLinkService : IDisposable
     private readonly Dictionary<string, LanLogWatcher> _watchers = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _cts = new();
     private readonly object _streamGate = new();
+    private int _starting;
 
     private VibrancyLinkRoom? _room;
     private CancellationTokenSource? _sessionCts;
@@ -74,65 +75,72 @@ public sealed class VibrancyLinkService : IDisposable
     /// <summary>启动一次 P2P 联机会话。失败原因写在 <see cref="StatusText"/> 里。</summary>
     public async Task StartAsync(bool isHost, string codeText)
     {
-        // 服务已经在跑：切页会重建页面，若界面状态短暂不同步而误点「启动」，
+        // 服务已经在跑、或正在启动：切页会重建页面，若界面状态短暂不同步而误点「启动」，
         // 绝不能把正在通信的房间停掉重开（会断线，还会和旧房间抢同一个房主槽位）。
-        if (IsRunning)
+        if (IsRunning || Interlocked.CompareExchange(ref _starting, 1, 0) != 0)
             return;
-
-        await StopAsync().ConfigureAwait(false);
-
-        var settings = SettingsService.Current;
-        IsHost = isHost;
-
-        if (!VRoomCode.TryParse(codeText, out var code, out var parseError))
-        {
-            SetStatus("Danger", parseError ?? "联机码格式不对。");
-            return;
-        }
-
-        IsRunning = true;
-        PunchFailed = false;
-        _forwardedPort = 0;
-        lock (_streamGate)
-        {
-            _currentStream = null;
-            _streamReady = new TaskCompletionSource<ReliableStream>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-        }
-        _roomTail = DescribeTail(code!.Code);
-        SetStatus("Busy", isHost ? "正在创建 P2P 房间…" : "正在连接房间…");
-
-        _sessionCts = new CancellationTokenSource();
-
-        // 留空时走内置固定会合地址（不在界面展示）；玩家自填则优先用玩家的地址
-        var endpoint = string.IsNullOrWhiteSpace(settings.P2pSignalingServer)
-            ? DefaultSignalingServer
-            : settings.P2pSignalingServer.Trim();
-
-        _room = new VibrancyLinkRoom(code!, isHost, endpoint);
-        _room.Status += text => SetStatus(IsConnectedNow() ? "Ready" : "Busy", text);
-        _room.Connected += OnTunnelConnected;
-        _room.PunchFailed += reason =>
-        {
-            PunchFailed = true;
-            SetStatus("Danger", reason);
-        };
-        _room.Disconnected += OnTunnelDisconnected;
-        _room.Faulted += ex => Serilog.Log.Warning(ex, "P2P 隧道收发环异常");
-        _room.Diagnostics += text => Serilog.Log.Information("P2P 打洞诊断：{Text}", text);
-
-        // 常驻转发循环：隧道/端口来来去去都不关服务，一直等对方再连
-        _sessionLoop = Task.Run(
-            () => isHost ? HostLoopAsync(_sessionCts.Token) : GuestLoopAsync(_sessionCts.Token),
-            CancellationToken.None);
 
         try
         {
-            await _room.StartAsync(_sessionCts.Token).ConfigureAwait(false);
+            await StopAsync().ConfigureAwait(false);
+
+            var settings = SettingsService.Current;
+            IsHost = isHost;
+
+            if (!VRoomCode.TryParse(codeText, out var code, out var parseError))
+            {
+                SetStatus("Danger", parseError ?? "联机码格式不对。");
+                return;
+            }
+
+            IsRunning = true;
+            PunchFailed = false;
+            _forwardedPort = 0;
+            lock (_streamGate)
+            {
+                _currentStream = null;
+                _streamReady = new TaskCompletionSource<ReliableStream>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            _roomTail = DescribeTail(code!.Code);
+            SetStatus("Busy", isHost ? "正在创建 P2P 房间…" : "正在连接房间…");
+
+            _sessionCts = new CancellationTokenSource();
+
+            // 留空时走内置固定会合地址（不在界面展示）；玩家自填则优先用玩家的地址
+            var endpoint = string.IsNullOrWhiteSpace(settings.P2pSignalingServer)
+                ? DefaultSignalingServer
+                : settings.P2pSignalingServer.Trim();
+
+            _room = new VibrancyLinkRoom(code!, isHost, endpoint);
+            _room.Status += text => SetStatus(IsConnectedNow() ? "Ready" : "Busy", text);
+            _room.Connected += OnTunnelConnected;
+            _room.PunchFailed += reason =>
+            {
+                PunchFailed = true;
+                SetStatus("Danger", reason);
+            };
+            _room.Disconnected += OnTunnelDisconnected;
+            _room.Faulted += ex => Serilog.Log.Warning(ex, "P2P 隧道收发环异常");
+            _room.Diagnostics += text => Serilog.Log.Information("P2P 打洞诊断：{Text}", text);
+
+            // 常驻转发循环：隧道/端口来来去去都不关服务，一直等对方再连
+            _sessionLoop = Task.Run(
+                () => isHost ? HostLoopAsync(_sessionCts.Token) : GuestLoopAsync(_sessionCts.Token),
+                CancellationToken.None);
+
+            try
+            {
+                await _room.StartAsync(_sessionCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // 用户点了停止
+            }
         }
-        catch (OperationCanceledException)
+        finally
         {
-            // 用户点了停止
+            Interlocked.Exchange(ref _starting, 0);
         }
     }
 

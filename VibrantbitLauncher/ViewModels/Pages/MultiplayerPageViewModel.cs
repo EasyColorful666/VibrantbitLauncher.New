@@ -629,13 +629,10 @@ namespace VibrantbitLauncher.ViewModels.Pages
 
         private void RefreshCoreState()
         {
-            var installed = EasyTierService.IsCoreInstalled;
-            if (installed == _isCoreInstalled)
-                return;
-
-            _isCoreInstalled = installed;
-            OnPropertyChanged(nameof(IsCoreInstalled));
-            OnPropertyChanged(nameof(IsCoreMissing));
+            // 必须走 setter：IsCoreInstalled 变化会连带刷新 CanStartService、
+            // StatusText 等派生属性。以前这里直接改字段，导致下载完核心后
+            // 提示条消失了，但「启动服务」仍是灰的、状态还写着「未找到核心」。
+            IsCoreInstalled = EasyTierService.IsCoreInstalled;
         }
 
         // ============================ 局域网联机模组 ============================
@@ -848,6 +845,10 @@ namespace VibrantbitLauncher.ViewModels.Pages
 
             // 走到这里说明子页已经退场：装完了，或者用户中途退出。
             // 两种都重新探一次 —— 文件在不在，查一下就知道。
+            // 刚解压完偶尔有极短的文件系统可见性延迟，最多补探 3 次。
+            for (var attempt = 0; attempt < 3 && !EasyTierService.IsCoreInstalled; attempt++)
+                await Task.Delay(200).ConfigureAwait(true);
+
             RefreshCoreState();
 
             if (_isCoreInstalled)

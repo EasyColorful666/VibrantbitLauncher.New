@@ -129,6 +129,7 @@ public sealed class VibrancyLinkRoom : IAsyncDisposable
                 // 并先测公网映射 —— 候选要在报名时就带齐，对方第一次收到 peer 就能开打。
                 _tunnel = new UdpPunchTunnel(_room, _isHost);
                 _tunnel.Faulted += ex => Faulted?.Invoke(ex);
+                _tunnel.Diagnostics += text => Diagnostics?.Invoke(text);
                 await _tunnel.AddPublicCandidateAsync(ct).ConfigureAwait(false);
                 var localCandidates = _tunnel.LocalCandidates.ToList();
 
@@ -241,6 +242,8 @@ public sealed class VibrancyLinkRoom : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                // 把完整堆栈交给宿主写日志；界面只展示一句话
+                try { Faulted?.Invoke(ex); } catch { /* 宿主回调异常不外冒 */ }
                 await HandleCycleFailureAsync($"联机出错：{ex.Message}", ct).ConfigureAwait(false);
             }
         }

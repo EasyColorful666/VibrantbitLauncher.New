@@ -26,6 +26,7 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
     private readonly bool _isHost;
     private readonly IPEndPoint _localEndPoint;
     private readonly HashSet<IPEndPoint> _selfEndPoints;
+    private readonly HashSet<string> _stunPending = new(StringComparer.Ordinal);
     private IReadOnlyList<IPEndPoint> _candidates = Array.Empty<IPEndPoint>();
 
     private TunnelCrypto? _crypto;
@@ -39,6 +40,7 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
     private byte[] _localNonce = TunnelHandshake.NewNonce();
     private byte[]? _remoteNonce;
     private byte[]? _remoteAuth;
+    private IPEndPoint? _lastHelloFrom;
 
     private readonly TaskCompletionSource<ReliableStream> _established =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -186,6 +188,64 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 打洞期间只发 STUN 请求，不接收：接收口由 <see cref="ReceiveLoopAsync"/> 独占，
+    /// 响应在接收循环里由 <see cref="StunClient.TryParseResponse"/> 认领。
+    /// 这样刷新 NAT 映射时不会把对方发来的 HELLO/AUTH 当无关包丢掉。
+    /// </summary>
+    private async Task SendStunRefreshAsync(CancellationToken ct)
+    {
+        try
+        {
+            _stunPending.Clear();
+            var ids = await StunClient.SendProbesOnSocketAsync(_udp, ct, TimeSpan.FromSeconds(1.2))
+                .ConfigureAwait(false);
+            foreach (var id in ids)
+                _stunPending.Add(id);
+
+            // 发包本身也能给 NAT 映射续租，即便 STUN 响应丢了也有用
+            Diagnostics?.Invoke("已发送 NAT 映射续租探测");
+        }
+        catch
+        {
+            // 刷新失败不影响已有候选，下一轮再试
+        }
+    }
+
+    private void RecordStunMapping(string mapping)
+    {
+        var localPort = _localEndPoint.Port;
+        var current = (_publicCandidates ?? Candidates.GetLocal(localPort)).ToList();
+        if (!current.Contains(mapping))
+            current.Add(mapping);
+        _publicCandidates = current;
+
+        var list = _stunResult?.Mappings.ToList() ?? new List<string>();
+        if (!list.Contains(mapping))
+            list.Add(mapping);
+        var distinctPorts = list.Select(m => m[(m.LastIndexOf(':') + 1)..])
+            .Distinct(StringComparer.Ordinal).Count();
+        _stunResult = new StunClient.StunProbeResult(
+            list,
+            distinctPorts > 1,
+            list.Any(m => IsPrivateCandidate(m.Split(':')[0])));
+
+        Diagnostics?.Invoke($"STUN 刷新映射 {mapping}");
+    }
+
+    private static bool IsPrivateCandidate(string ipText)
+    {
+        if (!IPAddress.TryParse(ipText, out var address))
+            return true;
+        var b = address.GetAddressBytes();
+        return b.Length != 4
+               || b[0] == 10 || b[0] == 127
+               || (b[0] == 172 && b[1] is >= 16 and <= 31)
+               || (b[0] == 192 && b[1] == 168)
+               || (b[0] == 100 && b[1] is >= 64 and <= 127)
+               || b[0] is >= 224;
+    }
+
     private IReadOnlyList<string>? _publicCandidates;
     private PortMappingInfo? _portMapping;
     private StunClient.StunProbeResult? _stunResult;
@@ -227,6 +287,9 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
     /// <summary>收发环在隧道建立后意外退出时触发，便于宿主记录原因。</summary>
     public event Action<Exception>? Faulted;
 
+    /// <summary>握手/STUN 关键节点诊断（宿主可写日志）。</summary>
+    public event Action<string>? Diagnostics;
+
     /// <summary>探测到的往返延迟（毫秒），还没测到为 -1。</summary>
     public double RttMs => _stream?.RttMs ?? -1;
 
@@ -259,6 +322,9 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
             await receiveTask.ConfigureAwait(false);   // 抛出真实原因
             if (_established.Task.IsFaulted)
                 await _established.Task.ConfigureAwait(false);
+            // 主动停止/房间重建时不要误报成「打洞中断」，否则流水线会当成失败去重建房间
+            if (ct.IsCancellationRequested || _disposed)
+                throw new OperationCanceledException(ct);
             throw new PunchException("打洞中断。");
         }
 
@@ -273,6 +339,7 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
         var lastHello = 0L;
         var lastAuth = 0L;
         var lastRefresh = Environment.TickCount64;
+        Diagnostics?.Invoke($"开始打洞：目标 {string.Join(", ", HelloTargets())}");
 
         var buffer = new byte[MaxDatagramSize];
         var remote = (EndPoint)new IPEndPoint(IPAddress.Any, 0);
@@ -291,12 +358,12 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
 
                     // HELLO 要一直发到握手完成：一旦收到对方 HELLO 就停发，
                     // 若对方那侧丢了包就会永远卡在「等 nonce」直到打洞超时（NAT3 常见）。
-                    // 打洞期间定期刷新 NAT 映射，防止映射超时导致对方回包进不来。
-                    // 必须在 ReceiveFromAsync 之外同步 await：同一个 socket 不能并发收两路。
+                    // 打洞期间定期给 NAT 映射续租：只发送 STUN 请求，响应由本循环统一接收分拣，
+                    // 绝不能在打洞时另开一个 ReceiveFromAsync 抢走对方的 HELLO/AUTH。
                     if (now - lastRefresh >= RefreshIntervalMs)
                     {
                         lastRefresh = now;
-                        await RefreshNatAsync(ct).ConfigureAwait(false);
+                        await SendStunRefreshAsync(ct).ConfigureAwait(false);
                     }
 
                     if (now - lastHello >= HelloIntervalMs)
@@ -342,6 +409,12 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
 
                 if (_crypto is null)
                 {
+                    if (StunClient.TryParseResponse(packet, _stunPending, out var stunMapping))
+                    {
+                        if (!string.IsNullOrEmpty(stunMapping))
+                            RecordStunMapping(stunMapping);
+                        continue;
+                    }
                     HandleHandshake(packet, (IPEndPoint)result.RemoteEndPoint);
                     continue;
                 }
@@ -422,9 +495,26 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
                 return;   // 自己发出的 HELLO（经本机/路由器回环）
 
             if (_remoteNonce is not null && !nonce.AsSpan().SequenceEqual(_remoteNonce))
-                return;   // 陌生的第三方，忽略
+            {
+                // 对端重建了打洞 socket（换成新 nonce）：允许重新握手，
+                // 后续 AUTH 仍要用房间 PSK 校验，陌生人混不进来。
+                if (_remoteAuth is not null)
+                    return;   // 已跟的对端不被第三方带偏
+                _remoteNonce = nonce;
+                _remoteAuth = null;
+                Diagnostics?.Invoke($"对端换了新 nonce，重新握手：{from}");
+            }
+            else
+            {
+                _remoteNonce ??= nonce;
+            }
 
-            _remoteNonce ??= nonce;
+            if (!from.Equals(_lastHelloFrom))
+            {
+                _lastHelloFrom = from;
+                Diagnostics?.Invoke($"收到对方 HELLO：{from}");
+            }
+
             // 关键：对称 NAT / CGNAT 下，对方发 HELLO 时的真实源端口与它上报的
             // STUN 映射端口往往不同。必须每次都把真实来源设为主端点并纳入候选池，
             // 否则 AUTH 只会发往旧的 STUN 端口，双方永远收不到校验包。
@@ -446,6 +536,7 @@ public sealed class UdpPunchTunnel : IAsyncDisposable
 
             _remoteAuth ??= packet.ToArray();
             UpdatePeer(from);
+            Diagnostics?.Invoke($"对端 AUTH 校验通过：{from}");
 
             if (_remoteAuth is not null && _crypto is null)
             {
