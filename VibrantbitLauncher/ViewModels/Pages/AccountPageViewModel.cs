@@ -465,7 +465,8 @@ namespace VibrantbitLauncher.ViewModels.Pages
 
         private async void AuthenticateMicrosoftAsync()
         {
-            MicrosoftAuthenticator authenticator = new("f4c1c237-e68f-4866-a998-82f0db041c55");
+            // 旧 AppID 备份见 docs/Microsoft-AppID-backup.md（与 RunPageViewModel 保持一致）
+            MicrosoftAuthenticator authenticator = new("cfe4f2b4-c447-4f87-bc87-a4ccdae73007");
             var prompt = DeviceCodeDialog.Show("微软登录", "启动器会申请一个一次性代码，登录期间请保持这个窗口打开。");
 
             try
