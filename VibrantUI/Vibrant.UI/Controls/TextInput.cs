@@ -26,6 +26,14 @@ public class TextBox : Element
     private SKFont? _font;
     private float[]? _advances;
     private string? _metricsKey;
+    private FontRunBuilder? _runBuilder;
+    private double _runBuilderSize = -1;
+    private List<TextRun[]>? _lineRuns;
+    private string? _lineRunsKey;
+    private TextRun[]? _compositionRuns;
+    private string? _compositionRunsKey;
+    private TextRun[]? _placeholderRuns;
+    private string? _placeholderRunsKey;
     private readonly List<(int Start, int End)> _lines = new();
 
     public TextBox()
@@ -121,7 +129,27 @@ public class TextBox : Element
         _font?.Dispose();
         _font = Fonts.CreateFont(FontSize);
         _metricsKey = null;
+        _runBuilder = null;
+        _runBuilderSize = -1;
+        _lineRuns = null;
+        _lineRunsKey = null;
+        _compositionRuns = null;
+        _compositionRunsKey = null;
+        _placeholderRuns = null;
+        _placeholderRunsKey = null;
         return _font;
+    }
+
+    /// <summary>按字号缓存的分段字体器（主字体缺字时回退系统字体）。</summary>
+    private FontRunBuilder RunBuilder()
+    {
+        var font = Font();
+        if (_runBuilder is not null && Math.Abs(_runBuilderSize - FontSize) < 0.01)
+            return _runBuilder;
+
+        _runBuilder = new FontRunBuilder(FontSize, false, font);
+        _runBuilderSize = FontSize;
+        return _runBuilder;
     }
 
     private float[] Advances()
@@ -131,15 +159,69 @@ public class TextBox : Element
         if (_advances is not null && _metricsKey == key)
             return _advances;
 
-        _advances = TextMetrics.Build(Font(), display);
+        _advances = TextMetrics.Build(RunBuilder(), display);
         _metricsKey = key;
         return _advances;
+    }
+
+    private List<TextRun[]> LineRuns()
+    {
+        var display = DisplayText;
+        var key = $"{display}\u0001{FontSize:0.##}";
+        if (_lineRuns is not null && _lineRunsKey == key)
+            return _lineRuns;
+
+        var builder = RunBuilder();
+        var result = new List<TextRun[]>(_lines.Count);
+        foreach (var (start, end) in _lines)
+            result.Add(end > start ? builder.Split(display.Substring(start, end - start)) : Array.Empty<TextRun>());
+
+        _lineRuns = result;
+        _lineRunsKey = key;
+        return result;
+    }
+
+    private TextRun[] CompositionRuns()
+    {
+        var key = $"{_composition}\u0001{FontSize:0.##}";
+        if (_compositionRuns is not null && _compositionRunsKey == key)
+            return _compositionRuns;
+
+        _compositionRuns = RunBuilder().Split(_composition);
+        _compositionRunsKey = key;
+        return _compositionRuns;
+    }
+
+    private TextRun[] PlaceholderRuns()
+    {
+        var text = TextTranslate.Apply(PlaceholderText);
+        var key = $"{text}\u0001{FontSize:0.##}";
+        if (_placeholderRuns is not null && _placeholderRunsKey == key)
+            return _placeholderRuns;
+
+        _placeholderRuns = RunBuilder().Split(text);
+        _placeholderRunsKey = key;
+        return _placeholderRuns;
+    }
+
+    private static void DrawRuns(RenderContext ctx, TextRun[] runs, double x, double baseline, Color color)
+    {
+        var cursor = x;
+        foreach (var run in runs)
+        {
+            if (run.Text.Length > 0)
+                ctx.DrawText(run.Text, cursor, baseline, run.Font, color);
+
+            cursor += run.Width;
+        }
     }
 
     private void AfterTextChanged()
     {
         RebuildLines();
         _metricsKey = null;
+        _lineRuns = null;
+        _lineRunsKey = null;
         UpdateLayout();
         EnsureCaretVisible();
     }
@@ -164,12 +246,12 @@ public class TextBox : Element
 
     protected override Size MeasureCore(Size available)
     {
-        var font = Font();
+        var builder = RunBuilder();
         var widest = 0f;
         foreach (var (start, end) in _lines)
         {
             if (end > start)
-                widest = Math.Max(widest, font.MeasureText(_text.Substring(start, end - start)));
+                widest = Math.Max(widest, builder.Measure(_text.Substring(start, end - start)));
         }
 
         var lines = Math.Max(1, Multiline ? Math.Max(VisibleLines, _lines.Count) : 1);
@@ -249,15 +331,15 @@ public class TextBox : Element
         }
 
         // 文本
+        var lineRuns = LineRuns();
         for (var i = 0; i < _lines.Count; i++)
         {
             var (start, end) = _lines[i];
-            if (end <= start)
+            if (end <= start || i >= lineRuns.Count)
                 continue;
 
-            var line = DisplayText.Substring(start, end - start);
-            var baseline = originY + i * LineHeight + baselineOffset;
-            ctx.DrawText(line, originX, Math.Round(baseline), font, textColor);
+            var baseline = Math.Round(originY + i * LineHeight + baselineOffset);
+            DrawRuns(ctx, lineRuns[i], originX, baseline, textColor);
         }
 
         // 输入法组合串：画在光标处，带下划线，不写进 Text
@@ -267,8 +349,12 @@ public class TextBox : Element
 
         if (_composition.Length > 0)
         {
-            var width = font.MeasureText(_composition);
-            ctx.DrawText(_composition, caretX, Math.Round(caretTop + baselineOffset), font, textColor);
+            var compRuns = CompositionRuns();
+            var width = 0f;
+            foreach (var run in compRuns)
+                width += run.Width;
+
+            DrawRuns(ctx, compRuns, caretX, Math.Round(caretTop + baselineOffset), textColor);
             ctx.StrokeLine(
                 new Point(caretX, caretTop + LineHeight - 1),
                 new Point(caretX + width, caretTop + LineHeight - 1),
@@ -279,7 +365,7 @@ public class TextBox : Element
         // 占位
         if (_text.Length == 0 && _composition.Length == 0 && !string.IsNullOrEmpty(PlaceholderText))
         {
-            ctx.DrawText(TextTranslate.Apply(PlaceholderText), originX, Math.Round(originY + baselineOffset), font, theme.TextTertiary);
+            DrawRuns(ctx, PlaceholderRuns(), originX, Math.Round(originY + baselineOffset), theme.TextTertiary);
         }
 
         // 光标

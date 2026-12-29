@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using SkiaSharp;
 
 namespace Vibrant.UI;
@@ -24,15 +26,10 @@ public static class Fonts
     private static readonly Dictionary<(bool Bold, string Family), SKTypeface> Cache = new();
 
     /// <summary>
-    /// 按"这段文字里的第一个汉字"记住最终选中的字体。
-    ///
-    /// <para>
-    /// 只按族名缓存是不够的：同一个族名（比如候选表全军覆没时退回的
-    /// <see cref="SKTypeface.Default"/>）对英文能画、对汉字就整片方块。
-    /// 所以真正决定用谁的是**这段文字的第一个汉字**，按它缓存。
-    /// </para>
+    /// 码点 → 主字体缺字时的回退字体（null = 没有字体能画，仍用主字体）。
+    /// 只缓存"主字体缺字"的情况；主字体自己能画的码点在查询前就返回了。
     /// </summary>
-    private static readonly Dictionary<(bool Bold, char Probe), SKTypeface> TextCache = new();
+    private static readonly Dictionary<(bool Bold, int CodePoint), SKTypeface?> RuneFallbackCache = new();
 
     private static SKTypeface? _bundled;
     private static SKTypeface? _bundledBold;
@@ -90,7 +87,7 @@ public static class Fonts
     private static void ResetCache()
     {
         Cache.Clear();
-        TextCache.Clear();
+        RuneFallbackCache.Clear();
     }
 
     /// <summary>
@@ -168,56 +165,82 @@ public static class Fonts
     }
 
     /// <summary>
-    /// 按「这段文字自己」挑字体：主字体画不出这段里的汉字时，换内置字体。
+    /// 逐字符绘制时，主字体缺字（繁体、GB2312 外生僻字、emoji、韩文…）的回退字体。
     ///
     /// <para>
-    /// 这是整屏方块的最后一道保险 —— 上面那套是给"整窗"挑字体，
-    /// 这里是给"这一行字"验一遍。主字体漏字（子集字体缺字、系统字体是替换来的假货）
-    /// 时立刻改用内置字体，而不是画出方块。
+    /// 顺序：系统字体管理器按码点匹配（Windows 上是 DirectWrite，能命中微软雅黑 / Segoe UI Emoji /
+    /// SimSun 等）→ 内置字体 → 把已安装的族逐个试一遍（个别精简系统 MatchCharacter 会漏）。
+    /// 都找不到返回 <c>null</c>，调用方继续用主字体画方块。
     /// </para>
+    /// </summary>
+    public static SKTypeface? ResolveFallbackTypeface(bool bold, SKTypeface primary, int codePoint)
+    {
+        if (primary.ContainsGlyph(codePoint))
+            return null;
+
+        var key = (bold, codePoint);
+        if (RuneFallbackCache.TryGetValue(key, out var cached))
+            return cached;
+
+        SKTypeface? resolved = null;
+
+        var match = SKFontManager.Default.MatchCharacter(codePoint);
+        if (match is not null)
+        {
+            if (match.ContainsGlyph(codePoint))
+                resolved = match;
+            else
+                match.Dispose();
+        }
+
+        if (resolved is null)
+        {
+            var bundled = bold ? _bundledBold ?? _bundled : _bundled;
+            if (bundled is not null && !ReferenceEquals(bundled, primary) && bundled.ContainsGlyph(codePoint))
+                resolved = bundled;
+        }
+
+        if (resolved is null)
+        {
+            var style = bold ? SKFontStyle.Bold : SKFontStyle.Normal;
+            foreach (var name in InstalledFamilies())
+            {
+                var candidate = SKFontManager.Default.MatchFamily(name, style);
+                if (candidate is null)
+                    continue;
+
+                if (candidate.ContainsGlyph(codePoint))
+                {
+                    resolved = candidate;
+                    break;
+                }
+
+                candidate.Dispose();
+            }
+        }
+
+        RuneFallbackCache[key] = resolved;
+        return resolved;
+    }
+
+    /// <summary>
+    /// 兼容旧调用：返回能把这段文字里第一个缺字画出来的字体；都画得出或找不到时返回主字体。
+    /// 实际绘制走 <see cref="FontRunBuilder"/>，按字素簇分别用各自字体画，不再整段换字体。
     /// </summary>
     public static SKTypeface GetTypefaceFor(bool bold, string? text)
     {
         var primary = GetTypeface(bold);
-        if (PreferBundled && _bundled is not null)
-            return bold ? _bundledBold ?? _bundled : _bundled;
-
-        // 逐字验一遍：只看第一个汉字会漏掉「下载中心」里主字体缺「载」这类情况
-        var missing = PickMissingProbe(primary, text);
-        if (missing == '\0')
+        if (string.IsNullOrEmpty(text))
             return primary;
 
-        var key = (bold, missing);
-        if (TextCache.TryGetValue(key, out var cached))
-            return cached;
-
-        var resolved = ResolveFallback(bold, missing) ?? primary;
-        TextCache[key] = resolved;
-        return resolved;
-    }
-
-    /// <summary>主字体漏字时的退路：内置字体 → 已安装的族逐个试。</summary>
-    private static SKTypeface? ResolveFallback(bool bold, char probe)
-    {
-        var bundled = bold ? _bundledBold ?? _bundled : _bundled;
-        if (bundled is not null && CanRender(bundled, probe))
-            return bundled;
-
-        var style = bold ? SKFontStyle.Bold : SKFontStyle.Normal;
-        foreach (var name in InstalledFamilies())
+        foreach (var rune in text.EnumerateRunes())
         {
-            var tf = SKFontManager.Default.MatchFamily(name, style);
-            if (tf is null)
-                continue;
-
-            if (CanRender(tf, probe))
-                return tf;
-
-            tf.Dispose();
+            var fallback = ResolveFallbackTypeface(bold, primary, rune.Value);
+            if (fallback is not null)
+                return fallback;
         }
 
-        // 都没有这个字：别换，免得把能画的字也换成另一种字体
-        return null;
+        return primary;
     }
 
     private static SKTypeface? ScanInstalledFamilies(SKFontStyle style)
@@ -257,36 +280,6 @@ public static class Fonts
         return _installedFamilies;
     }
 
-    /// <summary>这段文字里主字体画不出的第一个汉字；都能画返回 <c>\0</c>。</summary>
-    private static char PickMissingProbe(SKTypeface primary, string? text)
-    {
-        if (string.IsNullOrEmpty(text))
-            return '\0';
-
-        using var font = new SKFont(primary, 16);
-        foreach (var ch in text)
-        {
-            if (IsIdeograph(ch) && font.GetGlyph(ch) == 0)
-                return ch;
-        }
-
-        return '\0';
-    }
-
-    /// <summary>汉字 / 中文标点：这些字必须由中文字体出。</summary>
-    private static bool IsIdeograph(char ch)
-        => (ch >= 0x2E80 && ch <= 0x9FFF)
-           || (ch >= 0xF900 && ch <= 0xFAFF)
-           || (ch >= 0xFE30 && ch <= 0xFE4F)
-           || (ch >= 0xFF00 && ch <= 0xFF60)
-           || (ch >= 0xFFE0 && ch <= 0xFFE6);
-
-    private static bool CanRender(SKTypeface typeface, char ch)
-    {
-        using var font = new SKFont(typeface, 16);
-        return font.GetGlyph(ch) != 0;
-    }
-
     /// <summary>当前实际使用的字体族名（日志里写一行，排查方块字用）。</summary>
     public static string Describe(bool bold = false)
     {
@@ -322,6 +315,142 @@ public static class Fonts
         };
 }
 
+/// <summary>一段用同一字体绘制的文字。</summary>
+internal readonly record struct TextRun(string Text, SKFont Font, float Width);
+
+/// <summary>
+/// 按字素簇把文字切成若干段，主字体缺字的字（繁体、生僻字、emoji、韩文…）自动换用能画它的系统字体。
+///
+/// <para>
+/// 切分单位是**字素簇**而不是 <see cref="char"/>：代理对（emoji）、组合字符、变体选择符不会被拆开，
+/// emoji 序列（ZWJ / 肤色修饰）整簇交给同一个字体。
+/// </para>
+/// </summary>
+internal sealed class FontRunBuilder
+{
+    private readonly double _fontSize;
+    private readonly bool _bold;
+    private readonly SKTypeface _primaryTf;
+    private readonly Dictionary<SKTypeface, SKFont> _fonts = new();
+
+    public FontRunBuilder(double fontSize, bool bold, SKFont primary)
+    {
+        _fontSize = fontSize;
+        _bold = bold;
+        Primary = primary;
+        _primaryTf = primary.Typeface;
+    }
+
+    public SKFont Primary { get; }
+
+    /// <summary>字素簇起点处的码点；孤立代理项返回 <c>-1</c>。</summary>
+    public static int CodePointOf(string cluster)
+    {
+        if (string.IsNullOrEmpty(cluster))
+            return -1;
+
+        if (char.IsHighSurrogate(cluster[0]) && cluster.Length > 1 && char.IsLowSurrogate(cluster[1]))
+            return char.ConvertToUtf32(cluster[0], cluster[1]);
+
+        return cluster[0];
+    }
+
+    /// <summary>从 <paramref name="index"/> 开始的一个字素簇占几个 UTF-16 单元。</summary>
+    public static int ClusterLength(string text, int index)
+    {
+        try
+        {
+            var length = StringInfo.GetNextTextElementLength(text, index);
+            return length > 0 ? length : 1;
+        }
+        catch
+        {
+            return 1;
+        }
+    }
+
+    /// <summary>这个字素簇该用哪个字体画（主字体能画就是主字体）。</summary>
+    public SKFont FontForCluster(string cluster)
+    {
+        var codePoint = CodePointOf(cluster);
+        if (codePoint < 0 || _primaryTf.ContainsGlyph(codePoint))
+            return Primary;
+
+        var fallback = Fonts.ResolveFallbackTypeface(_bold, _primaryTf, codePoint);
+        if (fallback is null || ReferenceEquals(fallback, _primaryTf))
+            return Primary;
+
+        if (!_fonts.TryGetValue(fallback, out var font))
+        {
+            font = new SKFont(fallback, (float)_fontSize)
+            {
+                Subpixel = true,
+                Edging = SKFontEdging.Antialias,
+                Hinting = SKFontHinting.Slight
+            };
+            _fonts[fallback] = font;
+        }
+
+        return font;
+    }
+
+    /// <summary>把文字切成数量最少的连续同字体段。</summary>
+    public TextRun[] Split(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return Array.Empty<TextRun>();
+
+        var runs = new List<TextRun>();
+        var current = new StringBuilder();
+        SKFont? currentFont = null;
+
+        for (var i = 0; i < text.Length;)
+        {
+            var length = ClusterLength(text, i);
+            var cluster = text.Substring(i, length);
+            i += length;
+
+            var font = FontForCluster(cluster);
+            if (currentFont is not null && !ReferenceEquals(currentFont, font))
+                Flush(runs, current, currentFont);
+
+            currentFont = font;
+            current.Append(cluster);
+        }
+
+        if (currentFont is not null)
+            Flush(runs, current, currentFont);
+
+        return runs.ToArray();
+    }
+
+    /// <summary>按字体回退逐段测量宽度。</summary>
+    public float Measure(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return 0;
+
+        var width = 0f;
+        foreach (var run in Split(text))
+            width += run.Width;
+        return width;
+    }
+
+    /// <summary>单个字素簇的宽度（超长 token 硬切用）。</summary>
+    public float MeasureCluster(string cluster)
+        => cluster.Length == 0 ? 0 : FontForCluster(cluster).MeasureText(cluster);
+
+    private static void Flush(List<TextRun> runs, StringBuilder current, SKFont font)
+    {
+        if (current.Length == 0)
+            return;
+
+        var text = current.ToString();
+        runs.Add(new TextRun(text, font, font.MeasureText(text)));
+        current.Clear();
+    }
+}
+
 public enum TextWrap
 {
     NoWrap,
@@ -348,7 +477,7 @@ public sealed class TextLayout
         IsTruncated = truncated;
     }
 
-    internal readonly record struct Line(string Text, float Width);
+    internal readonly record struct Line(string Text, float Width, TextRun[] Runs);
 
     public SKFont Font { get; }
 
@@ -390,8 +519,9 @@ public sealed class TextLayout
         int maxLines = 0,
         bool ellipsis = false)
     {
-        // 按"这段文字自己的汉字"挑字体：主字体漏字时换内置字体，别画方块。
-        var font = Fonts.CreateFont(fontSize, bold, text);
+        // 主字体画整段；主字体缺字的字素簇由 FontRunBuilder 换系统字体（繁体 / 生僻字 / emoji…）。
+        var font = Fonts.CreateFont(fontSize, bold);
+        var builder = new FontRunBuilder(fontSize, bold, font);
         var metrics = font.Metrics;
         var ascent = -metrics.Ascent;
         var glyphHeight = metrics.Descent + ascent;
@@ -405,56 +535,84 @@ public sealed class TextLayout
 
         if (string.IsNullOrEmpty(text))
         {
-            layout.Result.Add(new Line(string.Empty, 0));
+            layout.Result.Add(new Line(string.Empty, 0, Array.Empty<TextRun>()));
             return layout;
         }
 
         var limit = maxWidth > 0 ? maxWidth : double.PositiveInfinity;
         var truncated = false;
+        var measured = new Dictionary<string, float>(StringComparer.Ordinal);
+
+        float MeasureToken(string token)
+        {
+            if (measured.TryGetValue(token, out var cached))
+                return cached;
+
+            var width = builder.Measure(token);
+            measured[token] = width;
+            return width;
+        }
+
+        void FlushLine(StringBuilder line, ref float lineWidth)
+        {
+            var s = line.ToString().TrimEnd();
+            var lineRuns = builder.Split(s);
+            var width = 0f;
+            foreach (var run in lineRuns)
+                width += run.Width;
+
+            layout.Result.Add(new Line(s, width, lineRuns));
+            line.Clear();
+            lineWidth = 0;
+        }
 
         if (wrap == TextWrap.NoWrap)
         {
             foreach (var paragraph in SplitParagraphs(text))
             {
                 var lineText = paragraph;
-                var width = font.MeasureText(lineText);
+                var width = MeasureToken(lineText);
 
                 if (ellipsis && maxWidth > 0 && width > maxWidth + 0.01)
                 {
-                    lineText = TrimToWidth(font, lineText, maxWidth);
-                    width = font.MeasureText(lineText);
+                    lineText = TrimToWidth(builder, lineText, maxWidth);
+                    width = MeasureToken(lineText);
                     truncated = true;
                 }
 
-                layout.Result.Add(new Line(lineText, width));
+                layout.Result.Add(new Line(lineText, width, builder.Split(lineText)));
                 layout.Width = Math.Max(layout.Width, width);
             }
         }
         else
         {
-            var line = new System.Text.StringBuilder();
+            var line = new StringBuilder();
             var lineWidth = 0f;
 
             foreach (var token in Tokenize(text))
             {
                 if (token == "\n")
                 {
-                    layout.Flush(line, ref lineWidth);
+                    FlushLine(line, ref lineWidth);
                     continue;
                 }
 
-                var tokenWidth = font.MeasureText(token);
+                var tokenWidth = MeasureToken(token);
 
-                // 单 token 比整行还宽（超长英文 / 没有空格的串）：逐字符硬切
+                // 单 token 比整行还宽（超长英文 / 没有空格的串）：按字素簇硬切
                 if (tokenWidth > limit)
                 {
-                    foreach (var ch in token)
+                    for (var i = 0; i < token.Length;)
                     {
-                        var w = font.MeasureText(ch.ToString());
-                        if (lineWidth + w > limit && line.Length > 0)
-                            layout.Flush(line, ref lineWidth);
+                        var length = FontRunBuilder.ClusterLength(token, i);
+                        var cluster = token.Substring(i, length);
+                        i += length;
 
-                        line.Append(ch);
+                        var w = builder.MeasureCluster(cluster);
+                        if (lineWidth + w > limit && line.Length > 0)
+                            FlushLine(line, ref lineWidth);
+
+                        line.Append(cluster);
                         lineWidth += w;
                     }
 
@@ -462,7 +620,7 @@ public sealed class TextLayout
                 }
 
                 if (lineWidth + tokenWidth > limit && line.Length > 0)
-                    layout.Flush(line, ref lineWidth);
+                    FlushLine(line, ref lineWidth);
 
                 // 行首的空格不要（换行处留下的空白会把中文对齐顶歪）
                 if (line.Length == 0 && token == " ")
@@ -472,7 +630,7 @@ public sealed class TextLayout
                 lineWidth += tokenWidth;
             }
 
-            layout.Flush(line, ref lineWidth);
+            FlushLine(line, ref lineWidth);
 
             if (maxLines > 0 && layout.Result.Count > maxLines)
             {
@@ -483,9 +641,12 @@ public sealed class TextLayout
             if (truncated && ellipsis && maxWidth > 0 && layout.Result.Count > 0)
             {
                 var last = layout.Result[^1];
-                var trimmed = TrimToWidth(font, last.Text, maxWidth);
+                var trimmed = TrimToWidth(builder, last.Text, maxWidth);
                 if (trimmed != last.Text)
-                    layout.Result[^1] = new Line(trimmed, font.MeasureText(trimmed));
+                {
+                    var width = builder.Measure(trimmed);
+                    layout.Result[^1] = new Line(trimmed, width, builder.Split(trimmed));
+                }
             }
 
             layout.Width = 0;
@@ -494,7 +655,7 @@ public sealed class TextLayout
         }
 
         if (layout.Result.Count == 0)
-            layout.Result.Add(new Line(string.Empty, 0));
+            layout.Result.Add(new Line(string.Empty, 0, Array.Empty<TextRun>()));
 
         return layout;
     }
@@ -514,36 +675,29 @@ public sealed class TextLayout
         yield return text.Substring(start).TrimEnd('\r');
     }
 
-    private static string TrimToWidth(SKFont font, string text, double limit)
+    private static string TrimToWidth(FontRunBuilder builder, string text, double limit)
     {
         const string tail = "…";
-        var tailWidth = font.MeasureText(tail);
+        var tailWidth = builder.Measure(tail);
         if (limit <= tailWidth)
             return tail;
 
         var width = 0f;
         var cut = 0;
-        foreach (var rune in text.EnumerateRunes())
+        for (var i = 0; i < text.Length;)
         {
-            var s = rune.ToString();
-            var w = font.MeasureText(s);
+            var length = FontRunBuilder.ClusterLength(text, i);
+            var cluster = text.Substring(i, length);
+            var w = builder.MeasureCluster(cluster);
             if (width + w + tailWidth > limit)
                 break;
 
             width += w;
-            cut += s.Length;
+            cut += length;
+            i += length;
         }
 
         return text[..cut].TrimEnd() + tail;
-    }
-
-    private void Flush(System.Text.StringBuilder line, ref float lineWidth)
-    {
-        var s = line.ToString().TrimEnd();
-        Result.Add(new Line(s, lineWidth));
-        Width = Math.Max(Width, lineWidth);
-        line.Clear();
-        lineWidth = 0;
     }
 
     /// <summary>
@@ -622,9 +776,7 @@ public sealed class TextLayout
         var baseline = y + BaselineOffset;
         foreach (var line in Result)
         {
-            if (line.Text.Length > 0)
-                ctx.DrawText(line.Text, x, Math.Round(baseline), Font, color);
-
+            DrawLine(ctx, line, x, Math.Round(baseline), color);
             baseline += LineHeight;
         }
     }
@@ -636,19 +788,30 @@ public sealed class TextLayout
 
         foreach (var line in Result)
         {
-            if (line.Text.Length > 0)
+            var x = align switch
             {
-                var x = align switch
-                {
-                    TextAlignment.Center => rect.X + (rect.Width - line.Width) / 2,
-                    TextAlignment.Right => rect.Right - line.Width,
-                    _ => rect.X
-                };
+                TextAlignment.Center => rect.X + (rect.Width - line.Width) / 2,
+                TextAlignment.Right => rect.Right - line.Width,
+                _ => rect.X
+            };
 
-                ctx.DrawText(line.Text, Math.Round(x), Math.Round(baseline), Font, color);
-            }
-
+            DrawLine(ctx, line, Math.Round(x), Math.Round(baseline), color);
             baseline += LineHeight;
+        }
+    }
+
+    private static void DrawLine(RenderContext ctx, Line line, double x, double baseline, Color color)
+    {
+        if (line.Runs.Length == 0)
+            return;
+
+        var cursor = x;
+        foreach (var run in line.Runs)
+        {
+            if (run.Text.Length > 0)
+                ctx.DrawText(run.Text, cursor, baseline, run.Font, color);
+
+            cursor += run.Width;
         }
     }
 }
@@ -660,30 +823,45 @@ public sealed class TextLayout
 internal static class TextMetrics
 {
     /// <summary>累计宽度，长度 = 文本长度 + 1。<c>result[i]</c> 是第 i 个字符左边的 x。</summary>
-    public static float[] Build(SKFont font, string text)
+    public static float[] Build(FontRunBuilder builder, string text)
     {
         var result = new float[text.Length + 1];
         var x = 0f;
 
-        for (var i = 0; i < text.Length; i++)
+        for (var i = 0; i < text.Length;)
         {
-            result[i] = x;
+            var start = i;
+            result[start] = x;
 
-            var length = 1;
-            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
-                length = 2;
+            var length = FontRunBuilder.ClusterLength(text, start);
+            var cluster = text.Substring(start, length);
+            var advance = builder.FontForCluster(cluster).MeasureText(cluster);
 
-            var advance = font.MeasureText(text.Substring(i, length));
-            if (length == 2)
+            // 代理对按两个字宽均分（光标可以落在中间，和以前一致）
+            if (length == 2 && char.IsHighSurrogate(text[start]) && char.IsLowSurrogate(text[start + 1]))
             {
-                result[i + 1] = x + advance / 2;
+                result[start + 1] = x + advance / 2;
                 x += advance;
-                i++;
-                result[i + 1] = x;
+                i = start + 2;
+                result[i] = x;
+            }
+            else if (length == 1)
+            {
+                x += advance;
+                i = start + 1;
+                result[i] = x;
             }
             else
             {
+                // 多码元字素簇（组合字符、emoji 序列）：中间位置不前进，整簇宽度记在末尾
+                for (var k = 1; k < length; k++)
+                    result[start + k] = x;
+
                 x += advance;
+                i = start + length;
+
+                if (i < result.Length)
+                    result[i] = x;
             }
         }
 
