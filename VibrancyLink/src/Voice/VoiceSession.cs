@@ -25,9 +25,20 @@ public sealed class VoiceSession : IDisposable
     private readonly VoiceJitterBuffer _incoming = new();
     private readonly object _gate = new();
 
+    /// <summary>EasyTier 语音模式：按来源（对方虚拟 IP）各用一路抖动缓冲，混合后播放。</summary>
+    private sealed class GroupChannel
+    {
+        public VoiceJitterBuffer Buffer { get; } = new();
+        public long LastTick { get; set; }
+    }
+
+    private readonly object _groupGate = new();
+    private readonly Dictionary<string, GroupChannel> _groupBuffers = new(StringComparer.Ordinal);
+
     private IAudioCapture? _capture;
     private IAudioPlayback? _playback;
     private ReliableStream? _stream;
+    private Action<byte[]>? _sender;
     private CancellationTokenSource? _cts;
     private Task? _sendLoop;
     private Task? _playLoop;
@@ -51,7 +62,7 @@ public sealed class VoiceSession : IDisposable
 
     public bool IsActive { get; private set; }
 
-    public bool HasStream { get { lock (_gate) return _stream is not null; } }
+    public bool HasStream { get { lock (_gate) return _stream is not null || _sender is not null; } }
 
     public bool MicMuted
     {
@@ -147,10 +158,73 @@ public sealed class VoiceSession : IDisposable
             old.VoiceDatagram -= OnVoiceDatagram;
 
         _incoming.Reset();
+        ClearGroupBuffers();
         _vad.Reset();
         SetPeerSpeaking(false);
         StatusText = IsActive ? "等待对方重新连接…" : "语音未启动";
         Notify();
+    }
+
+    /// <summary>
+    /// 绑定/解除一个外部发送通道（例如 EasyTier 虚拟网卡上的 UDP 语音）。
+    /// 传 <c>null</c> 表示断开外部通道，回到未连接状态。
+    /// </summary>
+    public void AttachSender(Action<byte[]>? sender)
+    {
+        if (_disposed)
+            return;
+
+        lock (_gate)
+        {
+            _sender = sender;
+            _seq = 0;
+        }
+
+        _incoming.Reset();
+        ClearGroupBuffers();
+        _vad.Reset();
+        SetPeerSpeaking(false);
+
+        StatusText = sender is not null
+            ? (IsActive ? "语音已连接 · 直接说话即可" : "直连已建立，点击「开启语音」加入通话")
+            : (IsActive ? "等待对方重新连接…" : "语音未启动");
+        Notify();
+    }
+
+    /// <summary>
+    /// 外部通道收到一帧语音（多源模式）：按来源各用一路抖动缓冲，播放环混合输出。
+    /// 来源通常是对端的虚拟 IP。
+    /// </summary>
+    public void FeedDatagram(string source, byte[] packet)
+    {
+        if (_disposed || _deafened || string.IsNullOrEmpty(source))
+            return;
+
+        if (!VoicePacket.TryDecode(packet, out var seq, out var pcm))
+            return;
+
+        var now = Environment.TickCount64;
+        lock (_groupGate)
+        {
+            if (!_groupBuffers.TryGetValue(source, out var channel))
+            {
+                // 同一网络里同时说话的人不会太多，给一个上限防止被随机包撑爆
+                if (_groupBuffers.Count >= 16)
+                    return;
+
+                channel = new GroupChannel();
+                _groupBuffers[source] = channel;
+            }
+
+            channel.LastTick = now;
+            channel.Buffer.Offer(seq, pcm);
+        }
+    }
+
+    private void ClearGroupBuffers()
+    {
+        lock (_groupGate)
+            _groupBuffers.Clear();
     }
 
     /// <summary>开启本地采集与播放。设备打不开时返回 false，不影响游戏联机。</summary>
@@ -228,6 +302,8 @@ public sealed class VoiceSession : IDisposable
         _outgoing.Writer.TryComplete();
         SetLocalSpeaking(false);
         SetPeerSpeaking(false);
+        _incoming.Reset();
+        ClearGroupBuffers();
         StatusText = "语音已关闭";
         Notify();
     }
@@ -272,10 +348,12 @@ public sealed class VoiceSession : IDisposable
                 }
 
                 ReliableStream? stream;
+                Action<byte[]>? sender;
                 uint seq;
                 lock (_gate)
                 {
                     stream = _stream;
+                    sender = _sender;
                     seq = _seq++;
                 }
 
@@ -288,6 +366,17 @@ public sealed class VoiceSession : IDisposable
                     catch
                     {
                         // 隧道正在切换，下一帧继续
+                    }
+                }
+                else if (sender is not null)
+                {
+                    try
+                    {
+                        sender(VoicePacket.Encode(seq, frame));
+                    }
+                    catch
+                    {
+                        // 外部通道暂时不可用（例如虚拟网卡正在重连），下一帧继续
                     }
                 }
             }
@@ -307,7 +396,13 @@ public sealed class VoiceSession : IDisposable
         {
             while (!ct.IsCancellationRequested && await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
-                if (!_incoming.TryTake(out var frame))
+                short[]? frame;
+                if (_incoming.TryTake(out var single))
+                    frame = single;
+                else
+                    frame = MixGroupFrames();
+
+                if (frame is null)
                     continue;
 
                 SetPeerSpeaking(true);
@@ -332,6 +427,48 @@ public sealed class VoiceSession : IDisposable
         finally
         {
             SetPeerSpeaking(false);
+        }
+    }
+
+    /// <summary>把各来源当前可播放的帧混合成一帧；没有可播放帧返回 null。</summary>
+    private short[]? MixGroupFrames()
+    {
+        lock (_groupGate)
+        {
+            if (_groupBuffers.Count == 0)
+                return null;
+
+            var now = Environment.TickCount64;
+            short[]? mix = null;
+            List<string>? stale = null;
+
+            foreach (var pair in _groupBuffers)
+            {
+                var channel = pair.Value;
+                if (!channel.Buffer.TryTake(out var pcm))
+                {
+                    // 很久没再收到包的对端从缓冲表里摘掉，避免越积越多
+                    if (now - channel.LastTick > 6000)
+                        (stale ??= new List<string>()).Add(pair.Key);
+                    continue;
+                }
+
+                channel.LastTick = now;
+                if (mix is null)
+                    mix = new short[pcm.Length];
+
+                var length = Math.Min(mix.Length, pcm.Length);
+                for (var i = 0; i < length; i++)
+                    mix[i] = (short)Math.Clamp(mix[i] + pcm[i], short.MinValue, short.MaxValue);
+            }
+
+            if (stale is not null)
+            {
+                foreach (var key in stale)
+                    _groupBuffers.Remove(key);
+            }
+
+            return mix;
         }
     }
 

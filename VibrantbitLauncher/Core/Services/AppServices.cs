@@ -33,8 +33,11 @@ namespace VibrantbitLauncher.Services
         /// <summary>VibrancyLink P2P 直连联机（DI 单例）。</summary>
         public static VibrancyLinkService? VibrancyLink { get; set; }
 
-        /// <summary>独立 P2P 语音房（DI 单例，与游戏联机房分离）。</summary>
+        /// <summary>语音聊天「语音码直连」模式（DI 单例，与游戏联机房分离）。</summary>
         public static VoiceLinkService? VoiceLink { get; set; }
+
+        /// <summary>EasyTier 虚拟网络语音（DI 单例，共享 VoiceLink 的音频会话）。</summary>
+        public static EasyTierVoiceService? EasyTierVoice { get; set; }
 
         /// <summary>EasyTier 虚拟局域网文字聊天（DI 单例）。</summary>
         public static EasyTierChatService? EasyTierChat { get; set; }

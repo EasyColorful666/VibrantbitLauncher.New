@@ -343,7 +343,7 @@ namespace VibrantbitLauncher.Services
         /// <summary>P2P 页上次选的身份：true = 房主。</summary>
         public bool P2pIsHost { get; set; } = true;
 
-        // ===== 独立 P2P 语音房（与游戏联机房分开保存） =====
+        // ===== 语音聊天（语音码直连，与游戏联机房分开保存） =====
 
         /// <summary>语音房上次生成的 V/ 语音码。</summary>
         public string VoiceHostCode { get; set; } = string.Empty;
@@ -353,6 +353,11 @@ namespace VibrantbitLauncher.Services
 
         /// <summary>语音页上次选的身份：true = 房主。</summary>
         public bool VoiceIsHost { get; set; } = true;
+
+        // ===== 语音聊天 =====
+
+        /// <summary>语音聊天上次选的模式：true = EasyTier 虚拟网络，false = 语音码直连。</summary>
+        public bool VoiceUseEasyTier { get; set; } = false;
 
         // ===== EasyTier 文字聊天 =====
 

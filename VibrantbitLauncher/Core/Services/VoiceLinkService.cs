@@ -4,7 +4,7 @@ using VibrancyLink.Voice;
 namespace VibrantbitLauncher.Services;
 
 /// <summary>
-/// 独立 P2P 语音房间的宿主服务：与游戏联机 <see cref="VibrancyLinkService"/> 完全分开，
+/// 语音聊天「语音码直连」模式的宿主服务：与游戏联机 <see cref="VibrancyLinkService"/> 完全分开，
 /// 有自己独立的房间码凭据、信令报名、UDP 打洞 socket 与 AES-GCM 加密隧道。
 ///
 /// <para>
@@ -91,7 +91,7 @@ public sealed class VoiceLinkService : IDisposable
             SetStatus("Danger", reason);
         };
         _room.Disconnected += () => SetStatus("Busy", "对方已离开语音房。房间保持开启，等待重新连接…");
-        _room.Faulted += ex => Serilog.Log.Warning(ex, "P2P 语音隧道收发环异常");
+        _room.Faulted += ex => Serilog.Log.Warning(ex, "语音码直连隧道收发环异常");
 
         try
         {
@@ -143,7 +143,7 @@ public sealed class VoiceLinkService : IDisposable
             && string.Equals(StatusText, text, StringComparison.Ordinal))
             return;
 
-        Serilog.Log.Information("P2P 语音：{Level} — {Text}", level, text);
+        Serilog.Log.Information("语音码直连：{Level} — {Text}", level, text);
         StatusLevel = level;
         StatusText = text;
         NotifyChanged();
@@ -152,7 +152,7 @@ public sealed class VoiceLinkService : IDisposable
     private void NotifyChanged()
     {
         try { Changed?.Invoke(); }
-        catch (Exception ex) { Serilog.Log.Debug(ex, "P2P 语音状态通知失败"); }
+        catch (Exception ex) { Serilog.Log.Debug(ex, "语音码直连状态通知失败"); }
     }
 
     public void Dispose()

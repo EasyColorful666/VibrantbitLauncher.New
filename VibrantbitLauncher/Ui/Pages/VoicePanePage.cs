@@ -4,7 +4,7 @@ using VibrantbitLauncher.ViewModels.Pages;
 namespace VibrantbitLauncher.Pages;
 
 /// <summary>
-/// 联机聊天页里的「P2P 语音」子页：与「P2P 直连」并列，但使用自己的房间核心与常驻宿主服务。
+/// 联机聊天页里的「语音聊天」子页：支持语音码直连与 EasyTier 虚拟网络两种语音模式。
 /// 父页 <see cref="VoicePage"/> 负责外侧子侧边栏与本子页的显示切换。
 ///
 /// <para>
@@ -20,6 +20,8 @@ public sealed class VoicePanePage : ShellPage
     private readonly TextBox _guestCodeBox;
     private readonly RadioButton _hostRadio;
     private readonly RadioButton _guestRadio;
+    private readonly RadioButton _p2pModeRadio;
+    private readonly RadioButton _easyTierModeRadio;
     private readonly Border _statusDot;
     private readonly Slider _voiceVolumeSlider;
     private readonly Slider _micGainSlider;
@@ -30,7 +32,9 @@ public sealed class VoicePanePage : ShellPage
     public VoicePanePage()
     {
         _vm = new VoicePageViewModel(
-            AppServices.VoiceLink ?? throw new InvalidOperationException("P2P 语音服务未就绪"));
+            AppServices.VoiceLink ?? throw new InvalidOperationException("语音聊天服务未就绪"),
+            AppServices.EasyTierVoice ?? throw new InvalidOperationException("EasyTier 语音服务未就绪"),
+            AppServices.EasyTier ?? throw new InvalidOperationException("联机内核服务未就绪"));
 
         Load("Ui.Pages.VoicePane.xaml", _vm);
 
@@ -39,6 +43,8 @@ public sealed class VoicePanePage : ShellPage
         _guestCodeBox = Find<TextBox>("guestCodeBox");
         _hostRadio = Find<RadioButton>("hostRadio");
         _guestRadio = Find<RadioButton>("guestRadio");
+        _p2pModeRadio = Find<RadioButton>("p2pModeRadio");
+        _easyTierModeRadio = Find<RadioButton>("easyTierModeRadio");
         _statusDot = Find<Border>("statusDot");
         _voiceVolumeSlider = Find<Slider>("voiceVolumeSlider");
         _micGainSlider = Find<Slider>("micGainSlider");
@@ -48,6 +54,8 @@ public sealed class VoicePanePage : ShellPage
         _guestCodeBox.TextChanged += OnGuestCodeEdited;
         _hostRadio.Changed += OnHostRadio;
         _guestRadio.Changed += OnGuestRadio;
+        _p2pModeRadio.Changed += OnP2PModeRadio;
+        _easyTierModeRadio.Changed += OnEasyTierModeRadio;
         _voiceVolumeSlider.ValueChanged += OnVolumeChanged;
         _micGainSlider.ValueChanged += OnGainChanged;
         _vm.PropertyChanged += OnVmChanged;
@@ -82,6 +90,8 @@ public sealed class VoicePanePage : ShellPage
 
             _hostRadio.IsChecked = _vm.IsHostMode;
             _guestRadio.IsChecked = !_vm.IsHostMode;
+            _p2pModeRadio.IsChecked = _vm.IsP2PMode;
+            _easyTierModeRadio.IsChecked = _vm.IsEasyTierMode;
 
             _statusDot.Background = _vm.StatusLevel switch
             {
@@ -145,6 +155,24 @@ public sealed class VoicePanePage : ShellPage
         SyncAll();
     }
 
+    private void OnP2PModeRadio(bool value)
+    {
+        if (_syncing || !value)
+            return;
+
+        _vm.UseEasyTier = false;
+        SyncAll();
+    }
+
+    private void OnEasyTierModeRadio(bool value)
+    {
+        if (_syncing || !value)
+            return;
+
+        _vm.UseEasyTier = true;
+        SyncAll();
+    }
+
     private void OnVolumeChanged(double value)
     {
         if (!_syncing)
@@ -161,6 +189,8 @@ public sealed class VoicePanePage : ShellPage
 
     private void OnStart() => _vm.StartCommand.Execute(null);
     private void OnStop() => _vm.StopCommand.Execute(null);
+    private void OnStartEasyTier() => _vm.StartEasyTierCommand.Execute(null);
+    private void OnStopEasyTier() => _vm.StopEasyTierCommand.Execute(null);
     private void OnRegenerateCode() => _vm.RegenerateCodeCommand.Execute(null);
     private void OnCopyCode() => _vm.CopyCodeCommand.Execute(null);
     private void OnPasteCode() => _vm.PasteCodeCommand.Execute(null);

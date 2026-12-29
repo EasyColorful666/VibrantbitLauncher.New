@@ -7,13 +7,15 @@ using VibrantbitLauncher.Services;
 namespace VibrantbitLauncher.ViewModels.Pages;
 
 /// <summary>
-/// 独立 P2P 语音页：与「P2P 直连」并列但完全解耦 ——
-/// 自己一套 V/ 语音码、信令报名、UDP 打洞与 AES-GCM 加密隧道，
-/// 不开游戏联机房也能单独开麦，两个房间同时开也互不抢槽位。
+/// 语音聊天页：支持两种语音模式 ——「语音码直连」（独立 V/ 语音码房间，自己的信令、打洞与加密隧道）
+/// 与「EasyTier 虚拟网络」（跟随多人联机的虚拟网，不用语音码也不用打洞）。
+/// 两种模式共用同一套音频会话与通话控制，同一时间只允许运行一种。
 /// </summary>
 public partial class VoicePageViewModel : ObservableObject
 {
     private readonly VoiceLinkService _service;
+    private readonly EasyTierVoiceService _easyTierVoice;
+    private readonly EasyTierService _easyTier;
     private bool _attached;
 
     private bool _isHostMode = true;
@@ -21,14 +23,17 @@ public partial class VoicePageViewModel : ObservableObject
     private string _guestCode = string.Empty;
     private string _signalingServer = SettingsService.Current.P2pSignalingServer;
 
+    private bool _useEasyTier = SettingsService.Current.VoiceUseEasyTier;
     private bool _isRunning;
     private string _statusMessage = "未启动";
     private string _statusLevel = "Idle";
     private bool _punchFailed;
 
-    public VoicePageViewModel(VoiceLinkService service)
+    public VoicePageViewModel(VoiceLinkService service, EasyTierVoiceService easyTierVoice, EasyTierService easyTier)
     {
         _service = service;
+        _easyTierVoice = easyTierVoice;
+        _easyTier = easyTier;
 
         var settings = SettingsService.Current;
         _isHostMode = settings.VoiceIsHost;
@@ -37,6 +42,8 @@ public partial class VoicePageViewModel : ObservableObject
 
         StartCommand = new RelayCommand(async () => await StartAsync());
         StopCommand = new RelayCommand(async () => await StopAsync());
+        StartEasyTierCommand = new RelayCommand(StartEasyTier);
+        StopEasyTierCommand = new RelayCommand(StopEasyTier);
         RegenerateCodeCommand = new RelayCommand(RegenerateCode);
         CopyCodeCommand = new RelayCommand(CopyCode);
         PasteCodeCommand = new RelayCommand(PasteCode);
@@ -55,6 +62,7 @@ public partial class VoicePageViewModel : ObservableObject
 
         _attached = true;
         _service.Changed += OnServiceChanged;
+        _easyTierVoice.Changed += OnServiceChanged;
         PullStateFromService();
     }
 
@@ -66,10 +74,13 @@ public partial class VoicePageViewModel : ObservableObject
 
         _attached = false;
         _service.Changed -= OnServiceChanged;
+        _easyTierVoice.Changed -= OnServiceChanged;
     }
 
     public RelayCommand StartCommand { get; }
     public RelayCommand StopCommand { get; }
+    public RelayCommand StartEasyTierCommand { get; }
+    public RelayCommand StopEasyTierCommand { get; }
     public RelayCommand RegenerateCodeCommand { get; }
     public RelayCommand CopyCodeCommand { get; }
     public RelayCommand PasteCodeCommand { get; }
@@ -133,6 +144,60 @@ public partial class VoicePageViewModel : ObservableObject
         }
     }
 
+    // ===== 语音模式 =====
+
+    /// <summary>false = 语音码直连；true = EasyTier 虚拟网络。通话进行中不允许切换。</summary>
+    public bool UseEasyTier
+    {
+        get => _useEasyTier;
+        set
+        {
+            if (IsRunning || !SetProperty(ref _useEasyTier, value))
+                return;
+
+            SettingsService.Current.VoiceUseEasyTier = value;
+            SettingsService.Save();
+
+            OnPropertyChanged(nameof(IsP2PMode));
+            OnPropertyChanged(nameof(IsEasyTierMode));
+            OnPropertyChanged(nameof(CanStart));
+            OnPropertyChanged(nameof(CanStartEasyTier));
+            PullStateFromService();
+        }
+    }
+
+    public bool IsP2PMode => !_useEasyTier;
+    public bool IsEasyTierMode => _useEasyTier;
+    public bool CanSwitchMode => !IsRunning;
+
+    /// <summary>EasyTier 联机服务那一侧的网络状态（EasyTier 语音卡片用）。</summary>
+    public string EasyTierNetworkText
+    {
+        get
+        {
+            if (!_easyTier.IsRunning)
+                return "联机服务未启动：先到「多人」页启动服务";
+
+            var ip = _easyTier.LocalVirtualIp;
+            return string.IsNullOrWhiteSpace(ip)
+                ? "正在加入虚拟网络…"
+                : $"已进入虚拟网络（{ip}）";
+        }
+    }
+
+    /// <summary>虚拟网络在线人数（含自己）；联机服务没启动时按 0 人显示。</summary>
+    public string EasyTierOnlineText
+    {
+        get
+        {
+            if (!_easyTier.IsRunning)
+                return "0 人在线";
+
+            var peers = _easyTier.Peers.Count(p => !p.IsSelf && !string.IsNullOrWhiteSpace(p.Ipv4));
+            return $"{1 + peers} 人在线";
+        }
+    }
+
     // ===== 运行状态 =====
 
     public bool IsRunning
@@ -145,9 +210,13 @@ public partial class VoicePageViewModel : ObservableObject
 
             OnPropertyChanged(nameof(CanEdit));
             OnPropertyChanged(nameof(CanSwitchRole));
+            OnPropertyChanged(nameof(CanSwitchMode));
             OnPropertyChanged(nameof(CanStart));
             OnPropertyChanged(nameof(CanStop));
+            OnPropertyChanged(nameof(CanStartEasyTier));
+            OnPropertyChanged(nameof(CanStopEasyTier));
             OnPropertyChanged(nameof(CanRegenerateCode));
+            OnPropertyChanged(nameof(CanUseVoice));
         }
     }
 
@@ -166,16 +235,27 @@ public partial class VoicePageViewModel : ObservableObject
     public bool PunchFailed
     {
         get => _punchFailed;
-        private set => SetProperty(ref _punchFailed, value);
+        private set
+        {
+            if (!SetProperty(ref _punchFailed, value))
+                return;
+
+            OnPropertyChanged(nameof(ShowPunchWarning));
+        }
     }
 
-    public string RttText => _service.RttText;
+    /// <summary>只在语音码直连模式下提示打洞失败，EasyTier 模式不显示。</summary>
+    public bool ShowPunchWarning => !_useEasyTier && _punchFailed;
 
-    public bool CanEdit => !_isRunning;
-    public bool CanSwitchRole => !_isRunning;
-    public bool CanStart => !_isRunning;
-    public bool CanStop => _isRunning;
-    public bool CanRegenerateCode => _isHostMode && !_isRunning;
+    public string RttText => _useEasyTier ? _easyTierVoice.RttText : _service.RttText;
+
+    public bool CanEdit => !IsRunning;
+    public bool CanSwitchRole => !IsRunning;
+    public bool CanStart => !IsRunning && !_useEasyTier;
+    public bool CanStop => _service.IsRunning;
+    public bool CanStartEasyTier => !IsRunning && _useEasyTier;
+    public bool CanStopEasyTier => _easyTierVoice.IsRunning;
+    public bool CanRegenerateCode => _isHostMode && !IsRunning;
 
     // ===== 命令 =====
 
@@ -189,7 +269,7 @@ public partial class VoicePageViewModel : ObservableObject
 
     private async Task StartAsync()
     {
-        if (!CanStart)
+        if (!CanStart || _easyTierVoice.IsRunning)
             return;
 
         var code = _isHostMode ? _hostCode : _guestCode;
@@ -209,6 +289,21 @@ public partial class VoicePageViewModel : ObservableObject
     {
         await _service.StopAsync();
         PunchFailed = false;
+        PullStateFromService();
+    }
+
+    private void StartEasyTier()
+    {
+        if (!CanStartEasyTier || _service.IsRunning)
+            return;
+
+        _easyTierVoice.Start();
+        PullStateFromService();
+    }
+
+    private void StopEasyTier()
+    {
+        _easyTierVoice.Stop();
         PullStateFromService();
     }
 
@@ -237,7 +332,7 @@ public partial class VoicePageViewModel : ObservableObject
 
     private VoiceSession Voice => _service.Voice;
 
-    public bool CanUseVoice => Voice.IsSupported;
+    public bool CanUseVoice => Voice.IsSupported && (!_useEasyTier || _easyTierVoice.IsRunning);
     public bool MicMuted => Voice.MicMuted;
     public bool Deafened => Voice.Deafened;
 
@@ -276,6 +371,8 @@ public partial class VoicePageViewModel : ObservableObject
         {
             if (!Voice.IsSupported)
                 return "当前系统暂不支持内置语音（Windows 可用）";
+            if (_useEasyTier && !_easyTierVoice.IsRunning)
+                return "语音未启动";
             if (Voice.IsSpeaking)
                 return "你正在说话";
             if (Voice.PeerSpeaking)
@@ -298,7 +395,14 @@ public partial class VoicePageViewModel : ObservableObject
 
     private void ToggleVoicePower()
     {
-        _service.SetVoiceEnabled(!Voice.IsActive);
+        if (!CanUseVoice)
+            return;
+
+        if (_useEasyTier)
+            _easyTierVoice.SetVoiceEnabled(!Voice.IsActive);
+        else
+            _service.SetVoiceEnabled(!Voice.IsActive);
+
         NotifyVoice();
     }
 
@@ -321,12 +425,20 @@ public partial class VoicePageViewModel : ObservableObject
 
     private void PullStateFromService()
     {
-        IsRunning = _service.IsRunning;
-        StatusMessage = _service.StatusText;
-        StatusLevel = _service.StatusLevel;
-        PunchFailed = _service.PunchFailed;
+        IsRunning = _service.IsRunning || _easyTierVoice.IsRunning;
+        StatusMessage = _useEasyTier ? _easyTierVoice.StatusText : _service.StatusText;
+        StatusLevel = _useEasyTier ? _easyTierVoice.StatusLevel : _service.StatusLevel;
+        PunchFailed = !_useEasyTier && _service.PunchFailed;
 
         OnPropertyChanged(nameof(RttText));
+        OnPropertyChanged(nameof(ShowPunchWarning));
+        OnPropertyChanged(nameof(CanStart));
+        OnPropertyChanged(nameof(CanStop));
+        OnPropertyChanged(nameof(CanStartEasyTier));
+        OnPropertyChanged(nameof(CanStopEasyTier));
+        OnPropertyChanged(nameof(CanUseVoice));
+        OnPropertyChanged(nameof(EasyTierNetworkText));
+        OnPropertyChanged(nameof(EasyTierOnlineText));
         NotifyVoice();
     }
 
@@ -342,5 +454,6 @@ public partial class VoicePageViewModel : ObservableObject
         OnPropertyChanged(nameof(VoiceVolume));
         OnPropertyChanged(nameof(MicGainText));
         OnPropertyChanged(nameof(MicGain));
+        OnPropertyChanged(nameof(CanUseVoice));
     }
 }

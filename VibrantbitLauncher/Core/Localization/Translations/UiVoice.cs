@@ -1,7 +1,7 @@
 namespace VibrantbitLauncher.Localization.Translations;
 
 /// <summary>
-/// 词表：独立 P2P 语音页与语音房间状态。键与源码 / XAML 里的中文**逐字一致**，
+/// 词表：语音聊天 / EasyTier 语音 / 文字聊天与语音房间状态。键与源码 / XAML 里的中文**逐字一致**，
 /// 含全角标点、「」、省略号「…」；带动态值的句子用 {0} 占位。
 /// </summary>
 internal static class UiVoice
@@ -9,10 +9,35 @@ internal static class UiVoice
     public static void AddTo(Dictionary<string, string> d)
     {
         d["联机聊天"] = "Multiplayer chat";
-        d["P2P 语音与 EasyTier 文字聊天：两个独立频道，按需切换。"] =
-            "P2P voice and EasyTier text chat: two independent channels, switch as needed.";
-        d["P2P 语音"] = "P2P voice";
+        d["语音聊天与 EasyTier 文字聊天：两个独立频道，按需切换。"] =
+            "Voice chat and EasyTier text chat: two independent channels, switch as needed.";
+        d["语音聊天"] = "Voice chat";
         d["EasyTier 文字聊天"] = "EasyTier text chat";
+        d["语音模式"] = "Voice mode";
+        d["语音码直连：自己建房打洞，双方填同一个 V/ 语音码即可加密通话。EasyTier 虚拟网络：先在「多人」页与好友组网，不用语音码，直接和在线好友通话。"] =
+            "Voice code direct: create your own room and punch through; both sides enter the same V/ voice code to talk over an encrypted link. EasyTier virtual network: connect with your friend on the Multiplayer page first — no voice code needed, just talk to everyone online.";
+        d["语音码直连"] = "Voice code direct";
+        d["EasyTier 虚拟网络"] = "EasyTier virtual network";
+        d["EasyTier 语音"] = "EasyTier voice";
+        d["语音帧直接走 EasyTier 虚拟网卡，单播给同一联机码的在线成员，不需要语音码，也不用打洞。先在「多人」页启动联机服务并与好友组网，再回到这里开始语音。"] =
+            "Voice frames go directly over the EasyTier virtual adapter to online members on the same link code — no voice code, no hole punching. Start the multiplayer service on the Multiplayer page and connect with your friend first, then come back here to start voice.";
+        d["开始语音通话"] = "Start voice call";
+        d["联机服务未启动：先到「多人」页启动服务"] = "Multiplayer service is not running: start it on the Multiplayer page first";
+        d["已进入虚拟网络（{0}）"] = "Joined the virtual network ({0})";
+        d["正在加入虚拟网络，稍等片刻再开始语音。"] =
+            "Joining the virtual network — try starting voice again in a moment.";
+        d["EasyTier 联机服务未启动：先到「多人」页启动服务，再回来开语音。"] =
+            "The EasyTier multiplayer service is not running. Start it on the Multiplayer page, then come back to start voice.";
+        d["语音端口（{0}）被其他程序占用，无法开始语音。关掉占用端口的程序后重试。"] =
+            "Voice port ({0}) is in use by another program, so voice cannot start. Close that program and try again.";
+        d["麦克风或扬声器不可用：{0}"] = "Microphone or speakers unavailable: {0}";
+        d["EasyTier 语音已就绪，等待好友加入…"] = "EasyTier voice is ready, waiting for friends to join…";
+        d["EasyTier 语音已连接，{0} 位好友在线，直接说话就行。"] =
+            "EasyTier voice connected; {0} friend(s) online. Just talk.";
+        d["虚拟网络地址已变化，语音通话已停止，请重新开始。"] =
+            "The virtual network address changed, so the voice call was stopped. Please start again.";
+        d["EasyTier 联机服务已停止，语音通话已结束。"] =
+            "The EasyTier multiplayer service stopped, so the voice call ended.";
         d["消息直接在 EasyTier 虚拟网卡上发给同一联机码的好友，不经过任何服务器。先在「多人」页启动联机服务并与好友组网，再回到这里聊天。"] =
             "Messages go straight to friends on the same link code over the EasyTier virtual adapter, with no server involved. Start the multiplayer service on the Multiplayer page and connect with your friend first, then come back here to chat.";
         d["我的昵称"] = "My nickname";
@@ -74,8 +99,8 @@ internal static class UiVoice
             "Voice rooms and game multiplayer rooms are two peer-to-peer cores of equal standing: each derives distinct room credentials from the V/ code, registers with the rendezvous server, punches through and builds its own AES-GCM encrypted tunnel. A game room is not required.";
         d["语音帧走不可靠数据报通道，迟到就丢、不重传，避免卡顿；内置自适应 VAD（静音不发包）、抖动缓冲与丢包补偿。20 ms 一帧，16 kHz 单声道。"] =
             "Voice frames use an unreliable datagram channel: late frames are dropped rather than retransmitted, avoiding lag. Includes adaptive VAD (no packets while silent), jitter buffering and packet-loss concealment. 20 ms frames, 16 kHz mono.";
-        d["同一条 V/ 码可以同时填在「P2P 直连」和「P2P 语音」里，两边互不串房；也支持填两个不同的码。切换页面不会断开正在进行的语音通话。"] =
-            "The same V/ code can be used on both P2P direct and P2P voice without cross-talk, or you can use two different codes. Switching pages never disconnects an active call.";
+        d["同一条 V/ 码可以同时填在「P2P 直连」和「语音聊天」里，两边互不串房；也支持填两个不同的码。切换页面不会断开正在进行的语音通话。"] =
+            "The same V/ code can be used on both P2P direct and Voice chat without cross-talk, or you can use two different codes. Switching pages never disconnects an active call.";
 
         // 状态与通话提示（服务 / ViewModel / VoiceSession）
         d["未启动"] = "Not started";

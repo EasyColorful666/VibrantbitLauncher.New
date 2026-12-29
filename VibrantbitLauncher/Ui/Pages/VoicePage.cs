@@ -1,7 +1,7 @@
 namespace VibrantbitLauncher.Pages;
 
 /// <summary>
-/// 联机聊天父页：左侧子侧边栏在「P2P 语音」与「EasyTier 文字聊天」两页之间切换。
+/// 联机聊天父页：左侧子侧边栏在「语音聊天」与「EasyTier 文字聊天」两页之间切换。
 ///
 /// <para>
 /// 和下载中心同一套结构：两个子页各持一个实例，切换只改 <c>IsVisible</c>，
@@ -12,7 +12,7 @@ public sealed class VoicePage : ShellPage
 {
     private static readonly (string Text, string Icon)[] Tabs =
     {
-        ("P2P 语音", IconPaths.Mic),
+        ("语音聊天", IconPaths.Mic),
         ("EasyTier 文字聊天", IconPaths.Chat)
     };
 

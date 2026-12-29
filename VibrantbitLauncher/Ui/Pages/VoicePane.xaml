@@ -3,17 +3,32 @@
 
   <!--
       ============================================================================
-      P2P 语音 · 联机聊天页的子页（左侧子侧边栏切进来）
-      与「P2P 直连」（游戏联机）平级但完全解耦：
-      自己的 V/ 凭据派生、信令报名、UDP 打洞与 AES-GCM 加密隧道。
+      语音聊天 · 联机聊天页的子页（左侧子侧边栏切进来）
+      两种语音模式：语音码直连（独立 V/ 房间打洞加密）/ EasyTier 虚拟网络（直接走联机虚拟网卡）。
       ============================================================================
   -->
 
   <ScrollViewer ShowScrollBar="True">
     <StackPanel MaxWidth="880" HorizontalAlignment="Left">
 
-      <!--  ==================== ① 语音房间  ====================  -->
+      <!--  ==================== ⓪ 语音模式  ====================  -->
       <Border Classes="card" Padding="18">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="语音模式" />
+          <TextBlock Margin="0,6,0,0" Classes="caption" Wrap="Wrap"
+                     Text="语音码直连：自己建房打洞，双方填同一个 V/ 语音码即可加密通话。EasyTier 虚拟网络：先在「多人」页与好友组网，不用语音码，直接和在线好友通话。" />
+
+          <StackPanel Margin="0,12,0,0" Orientation="Horizontal">
+            <RadioButton x:Name="p2pModeRadio" Text="语音码直连" GroupName="VoiceMode"
+                         IsEnabled="{Binding CanSwitchMode}" />
+            <RadioButton x:Name="easyTierModeRadio" Text="EasyTier 虚拟网络" GroupName="VoiceMode" Margin="24,0,0,0"
+                         IsEnabled="{Binding CanSwitchMode}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!--  ==================== ① 语音房间  ====================  -->
+      <Border Classes="card" Padding="18" Margin="0,12,0,0" IsVisible="{Binding IsP2PMode}">
         <StackPanel Spacing="0">
           <TextBlock Classes="sectionTitle" Text="语音房间" />
           <TextBlock Margin="0,6,0,0" Classes="caption" Wrap="Wrap"
@@ -100,6 +115,34 @@
         </StackPanel>
       </Border>
 
+      <!--  ==================== ①-B EasyTier 语音  ====================  -->
+      <Border Classes="card" Padding="18" Margin="0,12,0,0" IsVisible="{Binding IsEasyTierMode}">
+        <StackPanel Spacing="0">
+          <TextBlock Classes="sectionTitle" Text="EasyTier 语音" />
+          <TextBlock Margin="0,6,0,0" Classes="caption" Wrap="Wrap"
+                     Text="语音帧直接走 EasyTier 虚拟网卡，单播给同一联机码的在线成员，不需要语音码，也不用打洞。先在「多人」页启动联机服务并与好友组网，再回到这里开始语音。" />
+
+          <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="4">
+              <TextBlock Classes="body" Text="{Binding EasyTierNetworkText}" />
+              <TextBlock Classes="caption" Text="{Binding EasyTierOnlineText}" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+              <Button MinWidth="132" Classes="accent" IconData="M8 5 L19 12 L8 19 Z" Text="开始语音通话"
+                      IsEnabled="{Binding CanStartEasyTier}" Click="OnStartEasyTier" />
+              <Button Margin="10,0,0,0" MinWidth="132" IconData="M7 7 H17 V17 H7 Z" Text="停止"
+                      IsEnabled="{Binding CanStopEasyTier}" Click="OnStopEasyTier" />
+            </StackPanel>
+          </Grid>
+        </StackPanel>
+      </Border>
+
       <!--  ==================== ② 连接状态  ====================  -->
       <Border Classes="card" Padding="18" Margin="0,12,0,0">
         <StackPanel Spacing="0">
@@ -181,7 +224,7 @@
 
       <!--  ==================== ④ 打洞失败提示  ====================  -->
       <Border Margin="0,12,0,0" Padding="14,12" Classes="warn-soft"
-              IsVisible="{Binding PunchFailed}">
+              IsVisible="{Binding ShowPunchWarning}">
         <TextBlock Classes="caption" Wrap="Wrap"
                    Text="语音直连没能打洞成功：你们之间可能有对称 NAT 或防火墙拦截。语音这条线没有中继兜底，可以换个网络重试；游戏联机仍可照常用 EasyTier，不受影响。" />
       </Border>
@@ -195,7 +238,7 @@
           <TextBlock Margin="0,8,0,0" Classes="caption" Wrap="Wrap"
                      Text="语音帧走不可靠数据报通道，迟到就丢、不重传，避免卡顿；内置自适应 VAD（静音不发包）、抖动缓冲与丢包补偿。20 ms 一帧，16 kHz 单声道。" />
           <TextBlock Margin="0,8,0,0" Classes="caption" Wrap="Wrap"
-                     Text="同一条 V/ 码可以同时填在「P2P 直连」和「P2P 语音」里，两边互不串房；也支持填两个不同的码。切换页面不会断开正在进行的语音通话。" />
+                     Text="同一条 V/ 码可以同时填在「P2P 直连」和「语音聊天」里，两边互不串房；也支持填两个不同的码。切换页面不会断开正在进行的语音通话。" />
         </StackPanel>
       </Border>
 
