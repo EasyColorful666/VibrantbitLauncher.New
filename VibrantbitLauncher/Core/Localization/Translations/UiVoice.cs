@@ -8,7 +8,34 @@ internal static class UiVoice
 {
     public static void AddTo(Dictionary<string, string> d)
     {
+        d["联机聊天"] = "Multiplayer chat";
+        d["P2P 语音与 EasyTier 文字聊天：两个独立频道，按需切换。"] =
+            "P2P voice and EasyTier text chat: two independent channels, switch as needed.";
         d["P2P 语音"] = "P2P voice";
+        d["EasyTier 文字聊天"] = "EasyTier text chat";
+        d["消息直接在 EasyTier 虚拟网卡上发给同一联机码的好友，不经过任何服务器。先在「多人」页启动联机服务并与好友组网，再回到这里聊天。"] =
+            "Messages go straight to friends on the same link code over the EasyTier virtual adapter, with no server involved. Start the multiplayer service on the Multiplayer page and connect with your friend first, then come back here to chat.";
+        d["我的昵称"] = "My nickname";
+        d["留空则使用电脑用户名"] = "Leave blank to use your computer username";
+        d["清空记录"] = "Clear history";
+        d["还没有消息，发一句打个招呼吧。"] = "No messages yet — say hi!";
+        d["输入消息后点右侧发送"] = "Type a message, then press Send";
+        d["发送"] = "Send";
+        d["我"] = "Me";
+        d["好友"] = "Friend";
+        d["玩家"] = "Player";
+        d["{0} 人在线"] = "{0} online";
+        d["我 · {0}"] = "Me · {0}";
+        d["还没有好友在同一个虚拟网络里，等对方也启动联机服务后再发。"] =
+            "No friend is in the same virtual network yet. Wait until they start the multiplayer service too.";
+        d["文字聊天端口（{0}）被其他程序占用，暂时收不到消息。关掉占用端口的程序后重开本页即可。"] =
+            "The chat port ({0}) is in use by another program, so messages cannot be received. Close that program and reopen this page.";
+        d["EasyTier 联机服务未启动：先到「多人」页启动服务并与好友组网，这里才能收发消息。"] =
+            "The EasyTier multiplayer service is not running. Start it on the Multiplayer page and connect with your friend first.";
+        d["已进入虚拟网络（{0}），等待好友加入…"] =
+            "Joined the virtual network ({0}). Waiting for friends to join…";
+        d["已连接虚拟网络（{0}），{1} 位好友在线，直接发消息就行。"] =
+            "Connected to the virtual network ({0}); {1} friend(s) online. Just start chatting.";
         d["独立语音核心：自建 V/ 语音房、单独打洞加密，不开游戏联机也能直接通话。"] =
             "A standalone voice core: create your own V/ voice room with its own hole punching and encryption. Talk without starting a game session.";
         d["语音房间"] = "Voice room";

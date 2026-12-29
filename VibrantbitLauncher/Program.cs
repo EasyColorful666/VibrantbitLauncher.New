@@ -111,6 +111,7 @@ internal static class Program
             AppServices.LanRoom = new LanRoomBridge(AppServices.EasyTier);
             AppServices.VibrancyLink = new VibrancyLinkService();
             AppServices.VoiceLink = new VoiceLinkService();
+            AppServices.EasyTierChat = new EasyTierChatService(AppServices.EasyTier);
             AppServices.GameSession = new GameSessionService();
 
             var shell = new Shell(app);

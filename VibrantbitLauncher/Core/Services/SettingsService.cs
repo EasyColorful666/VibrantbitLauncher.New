@@ -354,6 +354,14 @@ namespace VibrantbitLauncher.Services
         /// <summary>语音页上次选的身份：true = 房主。</summary>
         public bool VoiceIsHost { get; set; } = true;
 
+        // ===== EasyTier 文字聊天 =====
+
+        /// <summary>聊天昵称（留空则用电脑用户名）。</summary>
+        public string ChatNickname { get; set; } = string.Empty;
+
+        /// <summary>本机聊天身份标识（随机生成后固定，用来过滤自己发出的消息）。</summary>
+        public string ChatSelfId { get; set; } = string.Empty;
+
         /// <summary>
         /// 点窗口右上角关闭时收进系统托盘而不是退出程序（默认开）。
         /// 真正的退出走托盘菜单里的「退出启动器」。

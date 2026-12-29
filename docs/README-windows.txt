@@ -1,13 +1,9 @@
-VibrantbitLauncher  Windows 使用说明（1.0.17.11）
+VibrantbitLauncher  Windows 使用说明（1.0.17.50）
 ==================================================
 
-一、先装 .NET 10 运行时（只需装一次）
-    这是「框架依赖」发布，包里不含 .NET 运行时，没装过的话双击 exe 会弹
-    「You must install .NET」的提示页。提前装好：
-      · 打开 https://dotnet.microsoft.com/download/dotnet/10.0
-      · 在「.NET Runtime」一栏选 Windows x64 的安装包下载安装即可
-        （不是 ASP.NET，也不是 SDK，普通 Runtime 就够）。
-    装完不用重启，直接双击 VibrantbitLauncher.exe。
+一、直接运行，无需安装 .NET
+    发布包已自带 .NET 运行时（单一 exe），没装过 .NET 的电脑也不用装任何东西，
+    双击 VibrantbitLauncher.exe 即可。首次启动会自动解压内置组件，稍等片刻即可。
 
 二、启动
     1. 把 zip 解压到一个固定位置（不要在压缩软件里直接双击运行）；
@@ -16,10 +12,12 @@ VibrantbitLauncher  Windows 使用说明（1.0.17.11）
 
 三、常见问题
 
-    · 双击 exe 弹出「You must install .NET」网页
-      运行时没装或版本低于 10。按上面第一条装好即可；
-      拿不准的话在命令行执行 dotnet --list-runtimes，能看到
-      Microsoft.NETCore.App 10.x 就是装好了。
+    · 启动要等几秒
+      自带运行时的单文件首次启动需要解压到系统临时目录，属正常现象，
+      之后启动会快一些；请勿把 exe 放在只读目录或杀软拦截目录里。
+
+    · 被杀毒软件误报
+      单文件自解压程序有时会被误报，添加信任即可；程序不联网上报任何个人数据。
 
     · Windows 7 上托盘图标找不到
       可能被系统收进了任务栏的「^」溢出区；先启动一次程序，

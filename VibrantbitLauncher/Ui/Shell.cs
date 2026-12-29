@@ -779,7 +779,7 @@ public sealed class Shell
         AddNav(_navHost, "downloadCenter", "下载任务", IconPaths.Clock);
         AddNav(_navHost, "multiplayer", "多人", IconPaths.Users);
         AddNav(_navHost, "p2p", "P2P 直连", IconPaths.Globe);
-        AddNav(_navHost, "voice", "P2P 语音", IconPaths.Mic);
+        AddNav(_navHost, "voice", "联机聊天", IconPaths.Chat);
 
         AddNav(_navBottom, "settings", "设置", IconPaths.Gear);
 

@@ -15,10 +15,10 @@
 # 设计要点：
 #   1. **版本号以标签为准**，同时用 -p:Version 覆盖编译进程序集的版本，
 #      所以 exe 属性页里的版本、包名、Release 标题三者永远一致。
-#   2. **Windows 走最小体积发布配置**（win-x64-min.pubxml）：框架依赖单文件 +
-#      原生库自解压 + 无 R2R + 无符号，与本地 `dotnet publish
-#      -p:PublishProfile=win-x64-min` 出的包完全同源（约 7.5 MB）。
-#      Linux / macOS 用 csproj 全局默认（同样是框架依赖单文件、无符号）。
+#   2. **Windows 走最小体积发布配置**（win-x64-min.pubxml）：自包含单文件（自带
+#      .NET 运行时，没装运行时的电脑也能直接跑）+ 原生库自解压 + 整包压缩 + 无 R2R +
+#      无符号，与本地 `dotnet publish -p:PublishProfile=win-x64-min` 出的包完全同源。
+#      Linux / macOS 用 csproj 全局默认（同样是自包含单文件、无符号）。
 #   3. **各平台并行**（matrix + fail-fast: false）：一个平台挂了，其余照常跑完，
 #      但汇总 job 会整体失败 —— 宁可这次不发，也不发一套残缺的包。
 #   4. **校验和只在汇总 job 算一次**：每个矩阵 job 各自算只会得到「自己那一个包」的
@@ -27,7 +27,7 @@
 #      该文件不存在时回退为 CHANGELOG.md 全文，保证老流程照样能发。
 #
 # 产物（文件名与官网下载区一一对应；UpdateService 按名字里的平台片段反查）：
-#   VibrantbitLauncher-win-x64.zip          Windows（exe + README.txt，需 .NET 10 运行时）
+#   VibrantbitLauncher-win-x64.zip          Windows（exe + README.txt，自带运行时免安装）
 #   VibrantbitLauncher-linux-x64.tar.gz     Linux x64（目录内含程序 + README.txt）
 #   VibrantbitLauncher-linux-arm64.tar.gz   Linux arm64
 #   VibrantbitLauncher-osx-arm64.tar.gz     macOS（目录内含 .app + install.command + README.txt）

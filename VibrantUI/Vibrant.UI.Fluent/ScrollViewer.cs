@@ -15,6 +15,7 @@ public class ScrollViewer : Element
     private double _targetOffset;
     private double _viewportHeight;
     private double _contentHeight;
+    private bool _scrollToEndPending;
 
     public Element? Child
     {
@@ -64,6 +65,24 @@ public class ScrollViewer : Element
         var height = Math.Max(_contentHeight, _viewportHeight);
         _child.Arrange(new Rect(0, -_offset, content.Width, height));
         ClampOffset();
+
+        if (_scrollToEndPending)
+        {
+            _scrollToEndPending = false;
+            _targetOffset = Math.Max(0, _contentHeight - _viewportHeight);
+            RequestFrame();
+        }
+    }
+
+    /// <summary>
+    /// 滚到底部（聊天消息追加后调用）。内容高度要等下一次布局才更新，
+    /// 所以这里只挂标记，真正设目标位置在 <see cref="ArrangeCore"/> 里完成。
+    /// </summary>
+    public void ScrollToEnd()
+    {
+        _scrollToEndPending = true;
+        InvalidateMeasure();
+        RequestFrame();
     }
 
     private void ClampOffset()

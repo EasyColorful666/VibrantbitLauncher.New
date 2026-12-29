@@ -1,0 +1,79 @@
+<Grid xmlns="https://vibrantui.dev/xaml" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Margin="0,0,0,8">
+
+  <!--
+      ============================================================================
+      EasyTier 文字聊天 · 联机聊天页的子页
+      消息直接在 EasyTier 虚拟网卡上单播给同一联机码的成员，不经过任何服务器。
+      ============================================================================
+  -->
+
+  <Grid.RowDefinitions>
+    <RowDefinition Height="Auto" />
+    <RowDefinition Height="*" />
+    <RowDefinition Height="Auto" />
+  </Grid.RowDefinitions>
+
+  <!--  ==================== ① 状态与昵称  ====================  -->
+  <Border Grid.Row="0" Classes="card" Padding="18">
+    <StackPanel Spacing="0">
+      <TextBlock Classes="sectionTitle" Text="EasyTier 文字聊天" />
+      <TextBlock Margin="0,6,0,0" Classes="caption" Wrap="Wrap"
+                 Text="消息直接在 EasyTier 虚拟网卡上发给同一联机码的好友，不经过任何服务器。先在「多人」页启动联机服务并与好友组网，再回到这里聊天。" />
+
+      <Grid Margin="0,14,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <Border x:Name="statusDot" Grid.Column="0" Width="10" Height="10" CornerRadius="999"
+                VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center" Classes="body"
+                   Wrap="Wrap" Text="{Binding StatusMessage}" />
+        <TextBlock Grid.Column="2" VerticalAlignment="Center" Classes="caption"
+                   Text="{Binding OnlineText}" />
+      </Grid>
+
+      <Grid Margin="0,14,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <TextBlock Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center" Classes="body"
+                   Text="我的昵称" />
+        <TextBox x:Name="nickBox" Grid.Column="1" MaxWidth="240" HorizontalAlignment="Left"
+                 PlaceholderText="留空则使用电脑用户名" />
+        <Button Grid.Column="2" VerticalAlignment="Center" Text="清空记录" Click="OnClear" />
+      </Grid>
+    </StackPanel>
+  </Border>
+
+  <!--  ==================== ② 消息列表  ====================  -->
+  <Border Grid.Row="1" Classes="card" Padding="0" Margin="0,12,0,0">
+    <Grid>
+      <ScrollViewer x:Name="messageScroll" Margin="14,12,6,12" ShowScrollBar="True">
+        <StackPanel x:Name="messageHost" Spacing="10" />
+      </ScrollViewer>
+
+      <TextBlock x:Name="emptyHint" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Classes="caption" IsVisible="{Binding IsEmpty}"
+                 Text="还没有消息，发一句打个招呼吧。" />
+    </Grid>
+  </Border>
+
+  <!--  ==================== ③ 输入发送  ====================  -->
+  <Grid Grid.Row="2" Margin="0,12,0,0">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="Auto" />
+    </Grid.ColumnDefinitions>
+
+    <TextBox x:Name="inputBox" Grid.Column="0" PlaceholderText="输入消息后点右侧发送" />
+    <Button Grid.Column="1" Margin="10,0,0,0" MinWidth="96" Classes="accent" Text="发送"
+            IsEnabled="{Binding CanSend}" Click="OnSend" />
+  </Grid>
+</Grid>

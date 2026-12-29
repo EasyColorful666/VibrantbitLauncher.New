@@ -1,169 +1,94 @@
-using System.ComponentModel;
-using VibrantbitLauncher.ViewModels.Pages;
-
 namespace VibrantbitLauncher.Pages;
 
 /// <summary>
-/// 独立 P2P 语音页：与「P2P 直连」并列，但使用自己的房间核心与常驻宿主服务。
+/// 联机聊天父页：左侧子侧边栏在「P2P 语音」与「EasyTier 文字聊天」两页之间切换。
 ///
 /// <para>
-/// 文字类状态走绑定；代码只管 TextBox 回填、状态圆点着色、滑条同步与控件事件转命令。
+/// 和下载中心同一套结构：两个子页各持一个实例，切换只改 <c>IsVisible</c>，
+/// 不卸载重建 —— 语音状态、聊天记录与滚动位置都不会丢。
 /// </para>
 /// </summary>
 public sealed class VoicePage : ShellPage
 {
-    private readonly VoicePageViewModel _vm;
+    private static readonly (string Text, string Icon)[] Tabs =
+    {
+        ("P2P 语音", IconPaths.Mic),
+        ("EasyTier 文字聊天", IconPaths.Chat)
+    };
 
-    private readonly TextBox _serverBox;
-    private readonly TextBox _hostCodeBox;
-    private readonly TextBox _guestCodeBox;
-    private readonly RadioButton _hostRadio;
-    private readonly RadioButton _guestRadio;
-    private readonly Border _statusDot;
-    private readonly Slider _voiceVolumeSlider;
-    private readonly Slider _micGainSlider;
+    private readonly List<NavItem> _items = new();
+    private readonly List<ShellPage> _pages = new();
 
-    /// <summary>正在回填控件：这时控件事件不该反写 ViewModel。</summary>
-    private bool _syncing;
+    private StackPanel _subNavHost = null!;
+    private Border _host = null!;
+
+    private int _current = -1;
 
     public VoicePage()
     {
-        _vm = new VoicePageViewModel(
-            AppServices.VoiceLink ?? throw new InvalidOperationException("P2P 语音服务未就绪"));
+        Load("Ui.Pages.VoicePage.xaml");
 
-        Load("Ui.Pages.VoicePage.xaml", _vm);
+        _subNavHost = Find<StackPanel>("SubNavHost");
+        _host = Find<Border>("Host");
 
-        _serverBox = Find<TextBox>("ServerBox");
-        _hostCodeBox = Find<TextBox>("hostCodeBox");
-        _guestCodeBox = Find<TextBox>("guestCodeBox");
-        _hostRadio = Find<RadioButton>("hostRadio");
-        _guestRadio = Find<RadioButton>("guestRadio");
-        _statusDot = Find<Border>("statusDot");
-        _voiceVolumeSlider = Find<Slider>("voiceVolumeSlider");
-        _micGainSlider = Find<Slider>("micGainSlider");
-
-        _serverBox.TextChanged += OnServerEdited;
-        _hostCodeBox.TextChanged += OnHostCodeEdited;
-        _guestCodeBox.TextChanged += OnGuestCodeEdited;
-        _hostRadio.Changed += OnHostRadio;
-        _guestRadio.Changed += OnGuestRadio;
-        _voiceVolumeSlider.ValueChanged += OnVolumeChanged;
-        _micGainSlider.ValueChanged += OnGainChanged;
-        _vm.PropertyChanged += OnVmChanged;
-
-        SyncAll();
+        BuildTabs();
+        Select(0);
     }
 
     public override void OnShown()
     {
-        _vm.Attach();
-        SyncAll();
+        if (_current >= 0 && _current < _pages.Count)
+            _pages[_current].OnShown();
     }
 
     public override void OnHidden()
     {
-        // 只摘服务订阅，不摘 _vm.PropertyChanged：切回来时页面还是同一个实例，
-        // 若在这里解绑又没有在 OnShown 重绑，状态就不会再刷新了。
-        _vm.Detach();
+        if (_current >= 0 && _current < _pages.Count)
+            _pages[_current].OnHidden();
     }
 
-    private void OnVmChanged(object? sender, PropertyChangedEventArgs e) => Ui.Post(SyncAll);
-
-    private void SyncAll()
+    private void BuildTabs()
     {
-        _syncing = true;
-
-        try
+        for (var i = 0; i < Tabs.Length; i++)
         {
-            SetText(_serverBox, _vm.SignalingServer);
-            SetText(_hostCodeBox, _vm.HostCode);
-            SetText(_guestCodeBox, _vm.GuestCode);
+            var (text, icon) = Tabs[i];
+            var index = i;
 
-            _hostRadio.IsChecked = _vm.IsHostMode;
-            _guestRadio.IsChecked = !_vm.IsHostMode;
+            var item = new NavItem(text) { IconData = icon, Height = 36 };
+            item.Click += () => Select(index);
 
-            _statusDot.Background = _vm.StatusLevel switch
-            {
-                "Ready" => Theme.Current.Success,
-                "Busy" => Theme.Current.Warning,
-                "Danger" => Theme.Current.Danger,
-                _ => Theme.Current.Hairline
-            };
-
-            _voiceVolumeSlider.Value = _vm.VoiceVolume;
-            _micGainSlider.Value = _vm.MicGain;
+            _items.Add(item);
+            _subNavHost.Add(item);
         }
-        finally
-        {
-            _syncing = false;
-        }
+
+        _pages.Add(new VoicePanePage());
+        _pages.Add(new EasyTierChatPanePage());
     }
 
-    private static void SetText(TextBox box, string? text)
+    private void Select(int index)
     {
-        text ??= string.Empty;
-        if (!string.Equals(box.Text, text, StringComparison.Ordinal))
-            box.Text = text;
-    }
-
-    // ===== 输入回写 =====
-
-    private void OnServerEdited(string text)
-    {
-        if (!_syncing)
-            _vm.SignalingServer = text.Trim();
-    }
-
-    private void OnHostCodeEdited(string text)
-    {
-        if (!_syncing)
-            _vm.HostCode = text;
-    }
-
-    private void OnGuestCodeEdited(string text)
-    {
-        if (!_syncing)
-            _vm.GuestCode = text;
-    }
-
-    private void OnHostRadio(bool value)
-    {
-        if (_syncing || !value)
+        if (_current == index)
             return;
 
-        _vm.IsHostMode = true;
-        SyncAll();
+        if (_current >= 0 && _current < _pages.Count)
+        {
+            _pages[_current].OnHidden();
+            _pages[_current].Root.IsVisible = false;
+        }
+
+        _current = index;
+
+        for (var i = 0; i < _items.Count; i++)
+        {
+            _items[i].IsActive = i == index;
+            _items[i].InvalidateRender();
+        }
+
+        var page = _pages[index];
+        if (!ReferenceEquals(_host.Child, page.Root))
+            _host.Child = page.Root;
+
+        page.Root.IsVisible = true;
+        page.OnShown();
     }
-
-    private void OnGuestRadio(bool value)
-    {
-        if (_syncing || !value)
-            return;
-
-        _vm.IsHostMode = false;
-        SyncAll();
-    }
-
-    private void OnVolumeChanged(double value)
-    {
-        if (!_syncing)
-            _vm.VoiceVolume = value;
-    }
-
-    private void OnGainChanged(double value)
-    {
-        if (!_syncing)
-            _vm.MicGain = value;
-    }
-
-    // ===== 命令转发 =====
-
-    private void OnStart() => _vm.StartCommand.Execute(null);
-    private void OnStop() => _vm.StopCommand.Execute(null);
-    private void OnRegenerateCode() => _vm.RegenerateCodeCommand.Execute(null);
-    private void OnCopyCode() => _vm.CopyCodeCommand.Execute(null);
-    private void OnPasteCode() => _vm.PasteCodeCommand.Execute(null);
-    private void OnToggleMic() => _vm.ToggleMicCommand.Execute(null);
-    private void OnToggleDeafen() => _vm.ToggleDeafenCommand.Execute(null);
-    private void OnToggleVoicePower() => _vm.ToggleVoicePowerCommand.Execute(null);
 }

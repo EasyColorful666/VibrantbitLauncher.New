@@ -48,4 +48,6 @@ public static class IconPaths
     public const string Globe = "M12 3 A9 9 0 1 1 11.99 3 M3.5 12 H20.5 M12 3 C8 7 8 17 12 21 C16 17 16 7 12 3";
     /// <summary>麦克风：话筒 + 支架 + 底座，与「多人」「P2P 直连」并列时的侧栏图标。</summary>
     public const string Mic = "M9 4 A3 3 0 0 1 15 4 V11 A3 3 0 0 1 9 11 Z M5.5 11 A6.5 6.5 0 0 0 18.5 11 M12 17.5 V21 M8.5 21 H15.5";
+
+    public const string Chat = "M4 5.5 H20 V16 H12 L7.5 20 V16 H4 Z M8 9.5 H16 M8 12.5 H13.5";
 }

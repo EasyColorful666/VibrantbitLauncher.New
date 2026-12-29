@@ -11,7 +11,7 @@
     <AssemblyName>VibrantbitLauncher</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
-    <Version>1.0.17.49</Version>
+    <Version>1.0.17.50</Version>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <Copyright>Copyright (C) 2026 EasyColorful666</Copyright>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
@@ -23,9 +23,9 @@
       ===== 鍗曟枃浠跺彂甯?=====
       渚濊禆妗嗘灦锛圫elfContained=false锛夛細鐜╁鏈哄櫒涓婅 .NET 10 妗岄潰杩愯鏃跺嵆鍙紝鍖呬綋灏忎竴鍗娿€?      鍘嬬缉鍐呭祵锛氬崟鏂囦欢閲岀殑鎵樼绋嬪簭闆嗛粯璁や笉鍘嬶紝寮€浜嗗ぇ绾﹁兘鐪?30~40%銆?      IncludeNativeLibrariesForSelfExtract锛歋kiaSharp 鐨勫師鐢熷簱蹇呴』涓€璧峰杩涘幓锛?      鍚﹀垯鍗曟枃浠惰窇璧锋潵浼氭壘涓嶅埌 libSkiaSharp.dll銆?    -->
     <PublishSingleFile>true</PublishSingleFile>
-    <SelfContained>false</SelfContained>
+    <SelfContained>true</SelfContained>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <IncludeAllContentForSelfExtract>false</IncludeAllContentForSelfExtract>
 
     <!-- 鍙涓嫳涓ょ璇█璧勬簮锛屽叾浣欏崼鏄熺▼搴忛泦鍏ㄩ儴涓㈡帀銆?-->
@@ -193,11 +193,11 @@
         鎵樼渚濊禆锛氬彧鏀剁湡姝ｄ細琚姞杞界殑绋嬪簭闆嗐€傛帓鎺変笁绫伙細
         (1) 娴嬭瘯妗嗘灦锛圡inecraftLaunch.Base 鐨?nuspec 璇甫杩涙潵鐨?xunit / TestPlatform锛夛紱
         (2) 鍘熺敓搴?libSkiaSharp 鈥斺€?瀹冨湪 @(NativeCopyLocalItems) 閲屽凡缁忔湁涓€浠斤紝閲嶅鏀剁櫧鍗?10 MB锛?        (3) 闄勫睘璇█璧勬簮锛?resources.dll锛夛細鐣岄潰鍙湁涓嫳涓ょ銆?      -->
-      <PayloadEntry Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll' and '%(Filename)' != 'libSkiaSharp' and '%(Filename)' != 'testhost' and !$([System.String]::Copy('%(Filename)').EndsWith('.resources')) and !$([System.String]::Copy('%(Filename)').StartsWith('xunit.')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.CodeCoverage')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.CodeCoverage'))">
+      <PayloadEntry Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll' and '%(Filename)' != 'libSkiaSharp' and '%(Filename)' != 'testhost' and !$([System.String]::Copy('%(Filename)').EndsWith('.resources')) and !$([System.String]::Copy('%(FullPath)').Contains('microsoft.netcore.app.runtime')) and !$([System.String]::Copy('%(FullPath)').Contains('microsoft.windowsdesktop.app.runtime')) and !$([System.String]::Copy('%(FullPath)').Contains('microsoft.aspnetcore.app.runtime')) and !$([System.String]::Copy('%(Filename)').StartsWith('xunit.')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.TestPlatform')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.VisualStudio.CodeCoverage')) and !$([System.String]::Copy('%(Filename)').StartsWith('Microsoft.CodeCoverage'))">
         <Kind>dll</Kind>
         <EntryName>%(Filename)%(Extension)</EntryName>
       </PayloadEntry>
-      <PayloadEntry Include="@(NativeCopyLocalItems)">
+      <PayloadEntry Include="@(NativeCopyLocalItems)" Condition="!$([System.String]::Copy('%(FullPath)').Contains('microsoft.netcore.app.runtime')) and !$([System.String]::Copy('%(FullPath)').Contains('microsoft.windowsdesktop.app.runtime')) and !$([System.String]::Copy('%(FullPath)').Contains('microsoft.aspnetcore.app.runtime'))">
         <Kind>native</Kind>
         <EntryName>%(Filename)%(Extension)</EntryName>
       </PayloadEntry>
