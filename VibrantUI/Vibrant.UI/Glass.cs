@@ -22,7 +22,7 @@ public readonly record struct GlassSpec
     /// <summary>背景放大比例：玻璃是有厚度的透镜，边缘会把背后的东西微微放大。</summary>
     public double Refraction { get; init; }
 
-    /// <summary>顶部高光强度（0~1）：光从上方来，玻璃上半截更亮。</summary>
+    /// <summary>顶部高光强度。已停用：白→透明高光会在深底上形成上白下黑的渐变，现在不绘制。</summary>
     public double Sheen { get; init; }
 
     /// <summary>边缘亮线强度（0~1）：上沿最亮、两侧次之、下沿留一点反光。</summary>
@@ -34,10 +34,7 @@ public readonly record struct GlassSpec
     /// <summary>覆盖元素自己的圆角（0 = 用元素给的）。</summary>
     public double Radius { get; init; }
 
-    /// <summary>
-    /// 染色层的上下渐变强度（0~1）。玻璃有厚度、光从上方来，
-    /// 上沿比下沿亮一点点才会有"一块料"的实感 —— 纯平的色块永远像纸不像玻璃。
-    /// </summary>
+    /// <summary>染色层上下渐变强度。已停用：染色层一律纯色平铺，不再做上浅下深。</summary>
     public double Gradient { get; init; }
 
     public bool IsEmpty => Tint <= 0 && Frost <= 0 && Sheen <= 0 && Rim <= 0 && Shadow <= 0;
@@ -176,39 +173,19 @@ public static class Glass
             Frost(ctx, rect, r, spec);
 
         if (fill is { A: > 0 } custom)
-            Tint(ctx, rect, r, custom, spec.Gradient);
+            Tint(ctx, rect, r, custom);
         else if (spec.Tint > 0)
-            Tint(ctx, rect, r, (theme.IsDark ? theme.SurfaceAlt : Colors.White).WithAlpha(Alpha(spec.Tint)), spec.Gradient);
+            Tint(ctx, rect, r, (theme.IsDark ? theme.SurfaceAlt : Colors.White).WithAlpha(Alpha(spec.Tint)));
 
-        Sheen(ctx, rect, r, spec);
+        // 不再铺顶部白色高光（Sheen）：那层竖向白→透明渐变会在标题栏、导航舱和按钮上
+        // 形成"上白下黑"的脏渐变，和扁平纯色面放在一起很突兀。现在只剩纯色染色 + 边缘亮线。
         Rim(ctx, rect, r, spec);
     }
 
-    /// <summary>染色层。给了渐变就上浅下深，不给就是一块平色。</summary>
-    private static void Tint(RenderContext ctx, Rect rect, double r, Color color, double gradient)
+    /// <summary>染色层：统一纯色，不再做上下渐变。</summary>
+    private static void Tint(RenderContext ctx, Rect rect, double r, Color color)
     {
-        if (gradient <= 0.001)
-        {
-            ctx.FillRoundRect(rect, r, color);
-            return;
-        }
-
-        var top = color.WithAlpha((byte)Math.Clamp(color.A * (1 - 0.32 * gradient), 0, 255));
-        var bottom = color.WithAlpha((byte)Math.Clamp(color.A * (1 + 0.22 * gradient), 0, 255));
-
-        using var shader = SKShader.CreateLinearGradient(
-            new SKPoint(0, (float)rect.Y),
-            new SKPoint(0, (float)rect.Bottom),
-            new[] { RenderContext.ToSk(top), RenderContext.ToSk(bottom) },
-            new[] { 0f, 1f },
-            SKShaderTileMode.Clamp);
-
-        using var paint = new SKPaint { IsAntialias = true, Shader = shader };
-        var rr = (float)Math.Min(r, Math.Min(rect.Width, rect.Height) / 2);
-        if (rr <= 0.01f)
-            ctx.Canvas.DrawRect(RenderContext.ToSk(rect), paint);
-        else
-            ctx.Canvas.DrawRoundRect(RenderContext.ToSk(rect), rr, rr, paint);
+        ctx.FillRoundRect(rect, r, color);
     }
 
     private static void Frost(RenderContext ctx, Rect rect, double r, in GlassSpec spec)
@@ -246,34 +223,6 @@ public static class Glass
 
         ctx.PushClipRound(rect, r);
         ctx.Canvas.DrawImage(image, RenderContext.ToSk(dest), Smooth, paint);
-        ctx.Pop();
-    }
-
-    private static void Sheen(RenderContext ctx, Rect rect, double r, in GlassSpec spec)
-    {
-        if (spec.Sheen <= 0)
-            return;
-
-        // 高光只铺上沿，而且是**条状**而不是按比例：侧栏有 700 高，
-        // 按 45% 铺就是半块白色渐变幕布（深色主题下整条侧栏会变成亮灰）。
-        var h = Math.Clamp(rect.Height * 0.45, 4, 64);
-
-        // 深色底的反射光要弱一档，否则就是"顶上一片雾"
-        var strength = spec.Sheen * (Theme.Current.IsDark ? 0.45 : 1.0);
-
-        using var shader = SKShader.CreateLinearGradient(
-            new SKPoint(0, (float)rect.Y),
-            new SKPoint(0, (float)(rect.Y + h)),
-            new[] { new SKColor(255, 255, 255, Alpha(strength)), new SKColor(255, 255, 255, 0) },
-            new[] { 0f, 1f },
-            SKShaderTileMode.Clamp);
-
-        using var paint = new SKPaint { IsAntialias = true, Shader = shader };
-
-        ctx.PushClipRound(rect, r);
-        ctx.Canvas.DrawRect(
-            SKRect.Create((float)rect.X, (float)rect.Y, (float)rect.Width, (float)h + 1),
-            paint);
         ctx.Pop();
     }
 
