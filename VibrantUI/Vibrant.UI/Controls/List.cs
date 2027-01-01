@@ -660,23 +660,14 @@ public class ComboBox : Element
     {
         var theme = Theme.Current;
         var rect = new Rect(0, 0, Bounds.Width, Bounds.Height);
-        var focused = IsFocused;
 
-        // 下拉框和输入框同一套材质：薄玻璃 + 细描边
+        // 下拉框和输入框同一套材质：薄玻璃 + 纯色底，不描边。
         Glass.Paint(
             ctx,
             rect,
             CornerRadius,
             GlassSpec.Control(0.16),
             theme.SurfaceAlt.Blend(theme.SurfaceHover, _hover * 0.6));
-        ctx.StrokeRoundRect(
-            rect,
-            CornerRadius,
-            focused ? theme.Accent : theme.HairlineStrong,
-            1);
-
-        if (focused)
-            ctx.StrokeRoundRect(rect.Inflate(2), CornerRadius + 2, theme.AccentSubtle, 2);
 
         var layout = Layout();
         layout.Draw(

@@ -25,7 +25,7 @@ public readonly record struct GlassSpec
     /// <summary>顶部高光强度。已停用：白→透明高光会在深底上形成上白下黑的渐变，现在不绘制。</summary>
     public double Sheen { get; init; }
 
-    /// <summary>边缘亮线强度（0~1）：上沿最亮、两侧次之、下沿留一点反光。</summary>
+    /// <summary>边缘亮线强度。已停用：不再绘制高光描边。</summary>
     public double Rim { get; init; }
 
     /// <summary>外投影不透明度（0~1）。只有浮起来的玻璃才需要。</summary>
@@ -177,9 +177,8 @@ public static class Glass
         else if (spec.Tint > 0)
             Tint(ctx, rect, r, (theme.IsDark ? theme.SurfaceAlt : Colors.White).WithAlpha(Alpha(spec.Tint)));
 
-        // 不再铺顶部白色高光（Sheen）：那层竖向白→透明渐变会在标题栏、导航舱和按钮上
-        // 形成"上白下黑"的脏渐变，和扁平纯色面放在一起很突兀。现在只剩纯色染色 + 边缘亮线。
-        Rim(ctx, rect, r, spec);
+        // 玻璃边线（Rim，原本是一圈上亮下暗的白色渐变描边）已去掉：
+        // 面板和控件不再画任何高光边框。
     }
 
     /// <summary>染色层：统一纯色，不再做上下渐变。</summary>
@@ -224,40 +223,6 @@ public static class Glass
         ctx.PushClipRound(rect, r);
         ctx.Canvas.DrawImage(image, RenderContext.ToSk(dest), Smooth, paint);
         ctx.Pop();
-    }
-
-    private static void Rim(RenderContext ctx, Rect rect, double r, in GlassSpec spec)
-    {
-        if (spec.Rim <= 0)
-            return;
-
-        var theme = Theme.Current;
-        var scale = theme.IsDark ? 0.55 : 1.0;
-
-        using var shader = SKShader.CreateLinearGradient(
-            new SKPoint(0, (float)rect.Y),
-            new SKPoint(0, (float)rect.Bottom),
-            new[]
-            {
-                new SKColor(255, 255, 255, Alpha(spec.Rim * scale)),
-                new SKColor(255, 255, 255, Alpha(spec.Rim * 0.18)),
-                new SKColor(255, 255, 255, Alpha(spec.Rim * 0.42 * scale))
-            },
-            new[] { 0f, 0.55f, 1f },
-            SKShaderTileMode.Clamp);
-
-        using var paint = new SKPaint
-        {
-            IsAntialias = true,
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = 1,
-            Shader = shader
-        };
-
-        // 内缩半个像素：1px 描边压在边界上会糊成两像素灰边
-        var inset = new Rect(rect.X + 0.5, rect.Y + 0.5, rect.Width - 1, rect.Height - 1);
-        var rr = (float)Math.Max(0, r - 0.5);
-        ctx.Canvas.DrawRoundRect(RenderContext.ToSk(inset), rr, rr, paint);
     }
 
     private static SKSurface Rent(int w, int h)

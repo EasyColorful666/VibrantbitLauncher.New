@@ -279,24 +279,11 @@ public class TextBox : Element
         var focused = IsFocused;
 
         var background = theme.SurfaceAlt;
-        var border = focused
-            ? theme.Accent
-            : _hovered ? theme.HairlineStrong : theme.HairlineStrong.Fade(0.85);
-
         if (!IsEnabled)
-        {
             background = theme.SurfaceHover;
-            border = theme.Hairline;
-        }
 
-        // 输入框是一块薄玻璃：底子是半透明的下沉色，上沿有一道高光，
-        // 聚焦时靠描边变强调色，不靠加底色 —— 加底色会把光标衬得发飘。
+        // 输入框只保留底色，不再描边（聚焦也不画外圈描边）。
         Glass.Paint(ctx, rect, CornerRadius, GlassSpec.Control(0.16), background);
-
-        if (focused)
-            ctx.StrokeRoundRect(rect.Inflate(2), CornerRadius + 2, theme.AccentSubtle, 2);
-
-        ctx.StrokeRoundRect(rect, CornerRadius, border, 1);
 
         ctx.Push(0, 0);
         ctx.ClipRoundRect(rect, CornerRadius);

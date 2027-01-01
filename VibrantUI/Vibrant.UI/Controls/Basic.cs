@@ -283,14 +283,8 @@ public class Border : Element
             ctx.FillRoundRect(rect, CornerRadius, bg);
         }
 
-        if (BorderBrush is { A: > 0 } brush && BorderThickness.Left > 0)
-        {
-            ctx.StrokeRoundRect(
-                new Rect(0, 0, Bounds.Width, Bounds.Height),
-                CornerRadius,
-                brush,
-                BorderThickness.Left);
-        }
+        // 统一不画描边：卡片、面板、输入框等容器只靠底色区分，不再描 1px 边框。
+        // （BorderBrush / BorderThickness 仍参与布局，只是不再绘制。）
 
         if (Child is null)
             return;
@@ -859,7 +853,6 @@ public class Button : Element
 
         Color fill;
         Color foreground;
-        Color? stroke = null;
 
         switch (Kind)
         {
@@ -885,7 +878,6 @@ public class Button : Element
                     .Blend(theme.SurfaceHover, _hover)
                     .Blend(theme.SurfacePressed, _press);
                 foreground = theme.TextPrimary;
-                stroke = theme.HairlineStrong.Blend(theme.Accent, _hover * 0.15);
                 break;
         }
 
@@ -896,7 +888,6 @@ public class Button : Element
             // 统一压成中性灰底 + 三级灰字，任何 Kind 都还能看出这是个按钮。
             fill = Kind == ButtonKind.Danger ? theme.DangerSubtle.Fade(0.6) : theme.Sunken;
             foreground = theme.TextDisabled;
-            stroke = Kind == ButtonKind.Standard ? theme.Hairline : null;
 
             ctx.FillRoundRect(rect, radius, fill);
         }
@@ -933,9 +924,6 @@ public class Button : Element
         {
             ctx.FillRoundRect(rect, radius, fill);
         }
-
-        if (stroke is { } s && s.A > 0)
-            ctx.StrokeRoundRect(rect, radius, s, 1);
 
         if (_content is not null)
         {

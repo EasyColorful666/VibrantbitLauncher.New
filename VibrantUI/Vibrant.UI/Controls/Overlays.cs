@@ -569,7 +569,6 @@ public class Menu : Panel
         var rect = new Rect(0, 0, Bounds.Width, Bounds.Height);
 
         ctx.FillRoundRect(rect, 10, theme.OverlaySurface);
-        ctx.StrokeRoundRect(rect, 10, theme.Hairline, 1);
 
         base.RenderCore(ctx);
     }
