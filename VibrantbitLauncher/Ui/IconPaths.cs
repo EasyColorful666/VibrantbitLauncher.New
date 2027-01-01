@@ -6,10 +6,14 @@ public static class IconPaths
     public const string Home = "M4 11 L12 4 L20 11 M6.5 9.5 V19 H17.5 V9.5 M10 19 V13.5 H14 V19";
     public const string Box = "M4 8 L12 4 L20 8 V16 L12 20 L4 16 Z M4 8 L12 12 L20 8 M12 12 V20";
     public const string Cube = "M12 3 L20 7.5 V16.5 L12 21 L4 16.5 V7.5 Z M4 7.5 L12 12 L20 7.5 M12 12 V21";
+    /// <summary>叠层：安装页「不装加载器（原版）」的卡片图标。</summary>
+    public const string Layers = "M12 4 L20 8 L12 12 L4 8 Z M4 12 L12 16 L20 12 M4 16 L12 20 L20 16";
     public const string Download = "M12 4 V15 M7.5 10.5 L12 15 L16.5 10.5 M4 19 H20";
     /// <summary>四宫格：对应原版下载中心「模组」的 AllApps 图标。</summary>
     public const string Apps = "M4 4 H11 V11 H4 Z M13 4 H20 V11 H13 Z M4 13 H11 V20 H4 Z M13 13 H20 V20 H13 Z";
     public const string Puzzle = "M9 4 H15 V7 A2 2 0 1 0 15 11 V15 H11 A2 2 0 1 0 7 15 V19 H4 V13 H7 A2 2 0 1 1 9 9 V4 Z";
+    /// <summary>Fabric：官方标志是一块斜着织出来的布样，这里用菱形布样 + 交叉织纹表示。</summary>
+    public const string Fabric = "M12.5 3 L21 12 L11.5 21 L3 12.5 Z M9 6.5 L17.5 15 M6.5 9.5 L14.5 18 M15.5 6.5 L7.5 15 M18 9.5 L9.5 18";
 
     /// <summary>
     /// 模组资源：三个方块 + 一个加号。
