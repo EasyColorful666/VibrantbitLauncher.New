@@ -47,7 +47,8 @@ public static class ThemePainter
                 break;
 
             case IconView icon:
-                icon.Foreground = icon.HasClass("accent") ? theme.Accent
+                icon.Foreground = icon.HasClass("onAccent") ? theme.OnAccent
+                    : icon.HasClass("accent") ? theme.Accent
                     : icon.HasClass("danger") ? theme.Danger
                     : icon.HasClass("warning") ? theme.Warning
                     : icon.HasClass("success") ? theme.Success
@@ -142,7 +143,9 @@ public static class ThemePainter
                 text.FontSize = theme.FontBody;
         }
 
-        if (text.HasClass("tertiary"))
+        if (text.HasClass("onAccent"))
+            text.Foreground = theme.OnAccent;
+        else if (text.HasClass("tertiary"))
             text.Foreground = theme.TextTertiary;
         else if (text.HasClass("muted"))
             text.Foreground = theme.TextSecondary;

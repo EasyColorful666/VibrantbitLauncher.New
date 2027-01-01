@@ -34,5 +34,6 @@ internal static class TranslationTable
         UiVibrancyLink.AddTo(En);
         UiVoice.AddTo(En);
         UiUpdate.AddTo(En);
+        UiOnboarding.AddTo(En);
     }
 }

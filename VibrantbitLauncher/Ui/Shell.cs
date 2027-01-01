@@ -22,6 +22,7 @@ public sealed class Shell
     private Element _root = null!;
     private StackPanel _navHost = null!;
     private StackPanel _navBottom = null!;
+    private Border _railBar = null!;
     private Border _pageInner = null!;
     private StackPanel _toastHost = null!;
     private Image _wallpaper = null!;
@@ -104,6 +105,7 @@ public sealed class Shell
 
         _navHost = new StackPanel { Spacing = 4 };
         _navBottom = new StackPanel { Spacing = 4 };
+        _railBar = Xaml.Find<Border>(_root, "RailBar")!;
         _pageInner = Xaml.Find<Border>(_root, "PageInner")!;
         _toastHost = Xaml.Find<StackPanel>(_root, "ToastHost")!;
         _wallpaper = Xaml.Find<Image>(_root, "Wallpaper")!;
@@ -179,8 +181,8 @@ public sealed class Shell
             return;
         }
 
-        if (SettingsService.Current.IsFirstRun)
-            ShowWelcome();
+        if (!_motionless && SettingsService.Current.IsFirstRun)
+            StartOnboarding();
 
         if (Environment.GetEnvironmentVariable("VBL_SMOKE") == "1")
         {
@@ -237,7 +239,7 @@ public sealed class Shell
 
         var failed = 0;
 
-        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "p2p", "voice", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail" })
+        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "p2p", "voice", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail", "welcome", "quickSetup" })
         {
             try
             {
@@ -783,6 +785,10 @@ public sealed class Shell
 
         AddNav(_navBottom, "settings", "设置", IconPaths.Gear);
 
+        // 首次使用引导：占满整窗的两页，不走侧栏入口。
+        Register("welcome", () => new WelcomePage());
+        Register("quickSetup", () => new QuickSetupPage());
+
         // 隐藏页：从别的页面跳进来，用返回键退出。
         Register("versions", () => new VersionsPage());
         Register("download", () => new DownloadPage());
@@ -1166,7 +1172,11 @@ public sealed class Shell
         if (!_nav.TryGetValue(key, out var entry))
             return;
 
-        if (!_navigatingBack && !string.IsNullOrEmpty(_currentKey) && _currentKey != key)
+        // 欢迎页与快速设置页占满整窗，外壳标题栏和导航舱要让位。
+        SetOnboardingChrome(key is "welcome" or "quickSetup");
+
+        if (!_navigatingBack && !string.IsNullOrEmpty(_currentKey) && _currentKey != key
+            && _currentKey is not ("welcome" or "quickSetup") && key is not ("welcome" or "quickSetup"))
             _history.Push(_currentKey);
 
         _current?.OnHidden();
@@ -1257,6 +1267,10 @@ public sealed class Shell
     /// <summary>回上一页；返回栈为空时回「启动」页。</summary>
     public bool GoBack()
     {
+        // 首次使用引导里不让返回键把人拽回外壳主页。
+        if (_chromeHidden)
+            return false;
+
         var target = _history.Count > 0 ? _history.Pop() : "launch";
         _navigatingBack = true;
         try
@@ -1912,66 +1926,50 @@ public sealed class Shell
         SyncAll();
     }
 
-    public void ShowWelcome()
+    // ===== 首次使用引导：欢迎页 → 三步快速设置 → 启动主页 =====
+
+    /// <summary>欢迎页 / 快速设置期间藏起标题栏与导航舱，让引导真正占满整个窗口。</summary>
+    private bool _chromeHidden;
+
+    private void SetOnboardingChrome(bool hidden)
     {
-        var theme = Theme.Current;
-        var stack = new StackPanel { Spacing = 12 };
+        if (_chromeHidden == hidden)
+            return;
 
-        stack.Add(new TextBlock("欢迎使用 Vibrantbit 启动器", theme.FontTitle, bold: true));
-        stack.Add(new TextBlock(
-            "第一次启动需要准备两件事：一个游戏版本、一个可用的 Java。"
-            + "进入「版本」页可以安装游戏；「设置 → 游戏」可以指定 Java 路径，"
-            + "也可以让启动器在启动时自动准备。", theme.FontBody)
+        _chromeHidden = hidden;
+        _railBar.IsVisible = !hidden;
+        _navPane.IsVisible = !hidden;
+
+        if (hidden)
         {
-            Foreground = theme.TextSecondary,
-            Wrap = TextWrap.Wrap,
-            MaxWidth = 460
-        });
-
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 8,
-            Margin = new Thickness(0, 8, 0, 0)
-        };
-
-        var card = new Border(stack, 28, 16)
-        {
-            Material = GlassSpec.Overlay(),
-            Background = theme.OverlaySurface.WithAlpha(170),
-            BorderBrush = theme.Hairline,
-            BorderThickness = new Thickness(1),
-            MaxWidth = 540,
-            HorizontalAlignment = HAlign.Center,
-            VerticalAlignment = VAlign.Center
-        };
-
-        var popup = new Popup
-        {
-            Child = card,
-            Placement = Placement.Center,
-            Scrim = theme.Scrim,
-            LightDismiss = false,
-            CornerRadius = 16,
-            EdgePadding = 24
-        };
-
-        void Finish(bool goVersions)
-        {
-            SettingsService.Current.IsFirstRun = false;
-            SettingsService.Save();
-            App.ClosePopup(popup);
-
-            if (goVersions)
-                ShowPage("versions");
+            _pageInner.Margin = new Thickness(0);
+            Root.InvalidateMeasure();
         }
+        else
+        {
+            ApplyNavDock(_navDock);
+        }
+    }
 
-        actions.Add(new Button("以后再说", ButtonKind.Standard) { MinWidth = 100 }.Tap(() => Finish(false)));
-        actions.Add(new Button("安装游戏版本", ButtonKind.Primary) { MinWidth = 120, Bold = true }
-            .Tap(() => Finish(true)));
-        stack.Add(actions);
+    private void StartOnboarding()
+    {
+        _history.Clear();
+        ShowPage("welcome");
+    }
 
-        App.ShowPopup(popup);
+    /// <summary>欢迎页点「开始」：落盘首次运行标记，切进三步快速设置。</summary>
+    public void EnterQuickSetup()
+    {
+        SettingsService.Current.IsFirstRun = false;
+        SettingsService.Save();
+        ShowPage("quickSetup");
+    }
+
+    /// <summary>快速设置完成或跳过：用页面转场动画切回启动主页。</summary>
+    public void FinishOnboarding()
+    {
+        _history.Clear();
+        ShowPage("launch");
     }
 
     /// <summary>实例工具箱：目录、配装码（生成 / 复制 / 保存 / 导入）。</summary>
