@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  由 win-x64-min.pubxml 通过 CustomAfterMicrosoftCommonTargets 引入。
+  由 win-x64-min.pubxml / win-x64-fdd.pubxml 通过 CustomAfterMicrosoftCommonTargets 引入。
 
   效果：由 pubxml 在 obj/project.assets.json 已存在时才导入，此时把 dotnet publish
   的隐式 Restore 目标替换为空，等价于命令行的 no-restore 参数。
@@ -8,5 +8,5 @@
   仍会正常还原，避免 NETSDK1004「找不到项目资产文件」。
 -->
 <Project>
-  <Target Name="Restore" Condition="'$(PublishProfileName)' == 'win-x64-min'" />
+  <Target Name="Restore" Condition="'$(PublishProfileName)' == 'win-x64-min' or '$(PublishProfileName)' == 'win-x64-fdd'" />
 </Project>
