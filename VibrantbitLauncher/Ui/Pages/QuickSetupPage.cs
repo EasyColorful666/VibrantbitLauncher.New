@@ -1,6 +1,8 @@
 using MinecraftLaunch.Base.Models.Authentication;
+using MinecraftLaunch.Base.Models.Authentication.Yggdrasil;
 using MinecraftLaunch.Base.Models.Game;
 using MinecraftLaunch.Components.Authenticator;
+using MinecraftLaunch.Components.Provider;
 using Vibrant.UI;
 using VibrantbitLauncher.Helpers;
 using VibrantbitLauncher.Localization;
@@ -52,6 +54,15 @@ public sealed class QuickSetupPage : ShellPage
 
     public QuickSetupPage()
     {
+        // 截图自检用：VBL_QUICKSTEP=1 直接停在游戏步，VBL_ACCT=1/2 预选微软 / 外置账户表单。
+        if (int.TryParse(Environment.GetEnvironmentVariable("VBL_QUICKSTEP"), out var probeStep) && probeStep is >= 0 and <= 2)
+        {
+            _step = probeStep;
+            _maxReached = Math.Max(_maxReached, probeStep);
+        }
+        if (int.TryParse(Environment.GetEnvironmentVariable("VBL_ACCT"), out var probeKind) && probeKind is >= 0 and <= 2)
+            _accountKind = probeKind;
+
         var theme = Theme.Current;
         var shell = new Border { Background = theme.Canvas };
         var layout = new Grid("44,Auto,*,Auto", "*");
@@ -177,21 +188,20 @@ public sealed class QuickSetupPage : ShellPage
 
     // ===== 第 1 步：账户 =====
 
+    private static int _accountKind;
+
     private Element BuildAccountStep()
     {
         var stack = StepShell(
             Localize.T("你用什么身份进游戏？"),
-            Localize.T("已有账户可以直接选用；没有的话填一个离线玩家名就能先开始，微软账户随时可以补登。"));
+            Localize.T("选择一种添加方式：离线账户立刻能玩，微软账户与外置账户可进正版和第三方服务器。"));
 
-        var existing = new List<(string Name, string Uuid, string Type)>();
-        foreach (var a in SettingsService.Current.MicrosoftAccounts)
-            existing.Add((a.Name, a.Uuid.ToString(), "Microsoft"));
-        foreach (var a in SettingsService.Current.YggdrasilAccounts)
-            existing.Add((a.Name, a.Uuid.ToString(), "Yggdrasil"));
-        foreach (var a in SettingsService.Current.OfflineAccounts)
-            existing.Add((a.Name, a.Uuid.ToString(), "离线"));
+        var saved = new List<Account>();
+        saved.AddRange(SettingsService.Current.MicrosoftAccounts);
+        saved.AddRange(SettingsService.Current.YggdrasilAccounts);
+        saved.AddRange(SettingsService.Current.OfflineAccounts);
 
-        if (existing.Count > 0)
+        if (saved.Count > 0)
         {
             var card = CardBody();
             card.Add(new TextBlock(Localize.T("已保存的账户"), 13, bold: true)
@@ -200,12 +210,18 @@ public sealed class QuickSetupPage : ShellPage
             });
 
             var selected = SettingsService.Current.SelectedAccountUuid;
-            foreach (var (name, uuid, type) in existing.Take(5))
+            foreach (var account in saved.Take(5))
             {
-                var active = string.Equals(uuid, selected, StringComparison.OrdinalIgnoreCase);
+                var active = string.Equals(account.Uuid.ToString(), selected, StringComparison.OrdinalIgnoreCase);
+                var kind = account switch
+                {
+                    MicrosoftAccount => Localize.T("微软账户"),
+                    YggdrasilAccount => Localize.T("外置账户"),
+                    _ => Localize.T("离线账户")
+                };
                 var row = new Button
                 {
-                    Content = RowContent(name, active ? Localize.T("使用中") : Localize.T(type), active),
+                    Content = RowContent(account.Name, active ? Localize.T("使用中") : kind, active),
                     Padding = new Thickness(12, 9),
                     CornerRadius = 10,
                     Kind = active ? ButtonKind.Primary : ButtonKind.Subtle,
@@ -213,7 +229,7 @@ public sealed class QuickSetupPage : ShellPage
                 };
                 row.Click += () =>
                 {
-                    SettingsService.SetSelectedAccount(uuid);
+                    SelectAccount(account);
                     Ui.Post(() => ShowStep(instant: true));
                 };
                 card.Add(row);
@@ -222,16 +238,74 @@ public sealed class QuickSetupPage : ShellPage
             stack.Add(Frame(card));
         }
 
-        var inputCard = CardBody();
-        inputCard.Add(new TextBlock(Localize.T("快速创建离线身份"), 13, bold: true)
+        var add = CardBody();
+        add.Add(new TextBlock(Localize.T("添加账户"), 13, bold: true)
         {
             Foreground = Theme.Current.TextSecondary
+        });
+
+        var kinds = new[] { Localize.T("离线账户"), Localize.T("微软账户"), Localize.T("外置账户") };
+        var kindRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        for (var i = 0; i < kinds.Length; i++)
+        {
+            var index = i;
+            var button = new Button(kinds[i], index == _accountKind ? ButtonKind.Primary : ButtonKind.Standard)
+            {
+                Padding = new Thickness(16, 7),
+                CornerRadius = 999
+            };
+            button.Click += () =>
+            {
+                if (_accountKind == index)
+                    return;
+
+                _accountKind = index;
+                ShowStep(instant: false);
+            };
+            kindRow.Add(button);
+        }
+        add.Add(kindRow);
+
+        add.Add(_accountKind switch
+        {
+            1 => BuildMicrosoftForm(),
+            2 => BuildYggdrasilForm(),
+            _ => BuildOfflineForm()
+        });
+
+        stack.Add(Frame(add));
+        return stack;
+    }
+
+    private static void SelectAccount(Account account)
+    {
+        // MainModel 是启动与身份卡的数据源：只写配置的 uuid 不会立即生效，
+        // 必须把同一个账户实例同步过去（与账户页 Selected 一致）。
+        MainWindowViewModel.MainModel.Account = account;
+        MainWindowViewModel.MainModel.IsMicrosoftAccount = account is MicrosoftAccount;
+        SettingsService.SetSelectedAccount(account.Uuid.ToString());
+    }
+
+    private Element BuildOfflineForm()
+    {
+        var body = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            Spacing = 8,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        body.Add(new TextBlock(Localize.T("输入一个玩家名，立刻就能开始；不需要密码，也随时可以补登正版账户。"), 12)
+        {
+            Foreground = Theme.Current.TextTertiary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 480
         });
 
         var nameBox = new TextBox
         {
             PlaceholderText = Localize.T("输入玩家名（3–16 位字母、数字或下划线）"),
-            Width = 280
+            Width = 280,
+            HorizontalAlignment = HAlign.Left
         };
 
         var create = new Button(Localize.T("创建并选用"), ButtonKind.Primary)
@@ -252,7 +326,7 @@ public sealed class QuickSetupPage : ShellPage
             {
                 var profile = new OfflineAuthenticator().Authenticate(name);
                 SettingsService.SaveOfflineAccount(profile);
-                SettingsService.SetSelectedAccount(profile.Uuid.ToString());
+                SelectAccount(profile);
 
                 var skin = SkinService.TryReadDefaultSteveSkin();
                 if (skin is not null)
@@ -269,15 +343,250 @@ public sealed class QuickSetupPage : ShellPage
         }
 
         create.Click += TryCreate;
+        nameBox.Submitted += TryCreate;
 
-        var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0) };
+        var strip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         strip.Add(nameBox);
         strip.Add(create);
-        nameBox.Submitted += TryCreate;
-        inputCard.Add(strip);
-        stack.Add(Frame(inputCard));
+        body.Add(strip);
+        return body;
+    }
 
-        return stack;
+    private Element BuildMicrosoftForm()
+    {
+        var body = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            Spacing = 10,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        body.Add(new TextBlock(Localize.T("会打开浏览器，输入一次性代码完成登录；登录后就能进入正版服务器。"), 12)
+        {
+            Foreground = Theme.Current.TextTertiary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 480
+        });
+
+        const string IdleLabel = "登录微软账户";
+        var login = new Button(Localize.T(IdleLabel), ButtonKind.Primary)
+        {
+            Padding = new Thickness(18, 8),
+            Bold = true,
+            HorizontalAlignment = HAlign.Left
+        };
+        login.Click += async () =>
+        {
+            if (!login.IsEnabled)
+                return;
+
+            void SetBusy(bool busy)
+            {
+                login.IsEnabled = !busy;
+                login.Text = Localize.T(busy ? "正在登录…" : IdleLabel);
+                login.InvalidateMeasure();
+            }
+
+            SetBusy(true);
+            try
+            {
+                var account = await SignInMicrosoftAsync();
+                if (account is null)
+                {
+                    SetBusy(false);
+                    return;
+                }
+
+                SelectAccount(account);
+                AppServices.Notifications?.Success(Localize.Tf("已登录微软账户：{0}", account.Name));
+                ShowStep(instant: true);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "快速设置微软账户登录失败");
+                SetBusy(false);
+                AppServices.Notifications?.Warning(Localize.Tf("微软登录失败：{0}", ex.Message));
+            }
+        };
+        body.Add(login);
+        return body;
+    }
+
+    private static async Task<MicrosoftAccount?> SignInMicrosoftAsync()
+    {
+        // 这款启动器在 Microsoft 注册的公开客户端 AppID（与账户页 / 启动流程保持一致）
+        var authenticator = new MicrosoftAuthenticator("cfe4f2b4-c447-4f87-bc87-a4ccdae73007");
+        var prompt = DeviceCodeDialog.Show(
+            Localize.T("微软登录"),
+            Localize.T("启动器会申请一个一次性代码，登录期间请保持这个窗口打开。"));
+
+        try
+        {
+            var authTask = Task.Run(async () =>
+            {
+                return await authenticator.DeviceFlowAuthAsync(dc =>
+                {
+                    Ui.Post(() => prompt.SetCode(dc.UserCode, dc.VerificationUrl));
+                });
+            });
+
+            _ = authTask.ContinueWith(_ => Ui.Post(() => prompt.Finish(false)), TaskScheduler.Default);
+
+            if (!await prompt.WaitAsync())
+            {
+                _ = authTask.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+                return null;
+            }
+
+            var token = await authTask;
+            var account = await authenticator.AuthenticateAsync(token);
+            await TrySaveMicrosoftSkinAsync(account);
+            SettingsService.SaveMicrosoftAccount(account);
+            return account;
+        }
+        catch (TaskCanceledException)
+        {
+            return null;
+        }
+        finally
+        {
+            Ui.Post(() => prompt.Finish(false));
+        }
+    }
+
+    private static async Task TrySaveMicrosoftSkinAsync(MicrosoftAccount account)
+    {
+        try
+        {
+            var resDir = Path.Combine(AppContext.BaseDirectory, "res");
+            if (!Directory.Exists(resDir))
+                Directory.CreateDirectory(resDir);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using var stream = await SkinProvider.GetMicrosoftSkinDataAsync(account, cts.Token);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms, cts.Token);
+            var bytes = ms.ToArray();
+            SkinService.WriteHeadBitmap(Path.Combine(resDir, $"{account.Uuid}.png"), bytes);
+            File.WriteAllBytes(Path.Combine(resDir, $"{account.Uuid}_full.png"), bytes);
+        }
+        catch (Exception ex)
+        {
+            // 皮肤只是外观，拉不到不影响登录成功
+            Serilog.Log.Warning(ex, "快速设置获取微软账户皮肤失败，改用默认头像");
+        }
+    }
+
+    private Element BuildYggdrasilForm()
+    {
+        var body = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            Spacing = 8,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        body.Add(new TextBlock(Localize.T("连接第三方认证服务器（如 LittleSkin），填服务器地址和账号密码。"), 12)
+        {
+            Foreground = Theme.Current.TextTertiary,
+            Wrap = TextWrap.Wrap,
+            MaxWidth = 480
+        });
+
+        var serverBox = new TextBox
+        {
+            PlaceholderText = Localize.T("认证服务器地址"),
+            Width = 320,
+            HorizontalAlignment = HAlign.Left
+        };
+        var emailBox = new TextBox
+        {
+            PlaceholderText = Localize.T("邮箱或用户名"),
+            Width = 320,
+            HorizontalAlignment = HAlign.Left
+        };
+        var passwordBox = new PasswordBox
+        {
+            PlaceholderText = Localize.T("密码"),
+            Width = 320,
+            HorizontalAlignment = HAlign.Left
+        };
+        body.Add(serverBox);
+        body.Add(emailBox);
+        body.Add(passwordBox);
+
+        const string IdleLabel = "登录外置账户";
+        var login = new Button(Localize.T(IdleLabel), ButtonKind.Primary)
+        {
+            Padding = new Thickness(18, 8),
+            Bold = true,
+            HorizontalAlignment = HAlign.Left,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        login.Click += async () =>
+        {
+            if (!login.IsEnabled)
+                return;
+
+            void SetBusy(bool busy)
+            {
+                login.IsEnabled = !busy;
+                login.Text = Localize.T(busy ? "正在登录…" : IdleLabel);
+                login.InvalidateMeasure();
+            }
+
+            var server = serverBox.Text?.Trim() ?? string.Empty;
+            var email = emailBox.Text?.Trim() ?? string.Empty;
+            var password = passwordBox.Text ?? string.Empty;
+            if (server.Length == 0 || email.Length == 0 || password.Length == 0)
+            {
+                AppServices.Notifications?.Warning(Localize.T("请填写完整的服务器地址、邮箱和密码"));
+                return;
+            }
+
+            SetBusy(true);
+            try
+            {
+                var authenticator = new YggdrasilAuthenticator(server, email, password);
+                var profiles = await authenticator.AuthenticateAsync();
+                var account = profiles.FirstOrDefault() as YggdrasilAccount
+                    ?? throw new InvalidOperationException(Localize.T("认证服务器没有返回可用账户"));
+
+                await TrySaveYggdrasilSkinAsync(account);
+                SettingsService.SaveYggdrasilAccount(account);
+                SelectAccount(account);
+                AppServices.Notifications?.Success(Localize.Tf("已登录外置账户：{0}", account.Name));
+                ShowStep(instant: true);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "快速设置外置账户登录失败");
+                SetBusy(false);
+                AppServices.Notifications?.Warning(Localize.Tf("外置登录失败：{0}", ex.Message));
+            }
+        };
+        body.Add(login);
+        return body;
+    }
+
+    private static async Task TrySaveYggdrasilSkinAsync(YggdrasilAccount account)
+    {
+        try
+        {
+            var resDir = Path.Combine(AppContext.BaseDirectory, "res");
+            if (!Directory.Exists(resDir))
+                Directory.CreateDirectory(resDir);
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await using var stream = await SkinProvider.GetYggdrasilSkinDataAsync(account, cts.Token);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms, cts.Token);
+            var bytes = ms.ToArray();
+            SkinService.WriteHeadBitmap(Path.Combine(resDir, $"{account.Uuid}.png"), bytes);
+            File.WriteAllBytes(Path.Combine(resDir, $"{account.Uuid}_full.png"), bytes);
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "快速设置获取外置账户皮肤失败，改用默认头像");
+        }
     }
 
     private static Element RowContent(string name, string tag, bool active)

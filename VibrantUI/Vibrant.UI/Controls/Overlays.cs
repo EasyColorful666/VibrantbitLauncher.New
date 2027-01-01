@@ -396,14 +396,23 @@ public class MenuItem : Element
     private TextLayout? _layout;
     private string? _key;
 
-    private TextLayout Layout()
+    private double ShortcutWidth()
+    {
+        if (string.IsNullOrEmpty(Shortcut))
+            return 0;
+
+        _shortcutLayout ??= TextLayout.Build(Shortcut, 12, false, 0, TextWrap.NoWrap);
+        return 18 + _shortcutLayout.Width;
+    }
+
+    private TextLayout Layout(double limit)
     {
         var text = TextTranslate.Apply(Text);
-        var key = $"{text}\u0001{FontSize}";
+        var key = $"{text}\u0001{FontSize}\u0001{limit:0.##}";
         if (_layout is not null && _key == key)
             return _layout;
 
-        _layout = TextLayout.Build(text, FontSize, false, 0, TextWrap.NoWrap);
+        _layout = TextLayout.Build(text, FontSize, false, limit, TextWrap.NoWrap, 0, limit > 0);
         _key = key;
         return _layout;
     }
@@ -412,13 +421,12 @@ public class MenuItem : Element
 
     protected override Size MeasureCore(Size available)
     {
-        var text = Layout();
-        var width = 12 + (IconData is null ? 0 : 22) + text.Width + 12;
-        if (!string.IsNullOrEmpty(Shortcut))
-        {
-            _shortcutLayout ??= TextLayout.Build(Shortcut, 12, false, 0, TextWrap.NoWrap);
-            width += 18 + _shortcutLayout.Width;
-        }
+        var iconWidth = IconData is { Length: > 0 } ? 22 : 0;
+        var shortcutWidth = ShortcutWidth();
+        var chrome = 24 + iconWidth + shortcutWidth;
+        var limit = double.IsInfinity(available.Width) ? 0 : Math.Max(0, available.Width - chrome);
+        var text = Layout(limit);
+        var width = 12 + iconWidth + text.Width + 12 + shortcutWidth;
 
         return new Size(Math.Max(150, width), 32);
     }
@@ -466,7 +474,10 @@ public class MenuItem : Element
             x += 22;
         }
 
-        var layout = Layout();
+        var iconWidth = IconData is { Length: > 0 } ? 22 : 0;
+        var shortcutWidth = ShortcutWidth();
+        var limit = Bounds.Width > 0 ? Math.Max(0, Bounds.Width - 24 - iconWidth - shortcutWidth) : 0;
+        var layout = Layout(limit);
         layout.Draw(ctx, x, Math.Round((Bounds.Height - layout.Height) / 2), color);
 
         if (!string.IsNullOrEmpty(Shortcut) && _shortcutLayout is not null)
@@ -513,12 +524,18 @@ public class Menu : Panel
     {
         double w = 0, h = 0;
 
+        // 宽度受限时把上限传给子项，让长文本（例如下拉框里的完整路径）以省略号收住，
+        // 而不是量出超宽文本后被容器宽度裁掉、直接画到菜单外面。
+        var childWidth = double.IsInfinity(available.Width)
+            ? double.PositiveInfinity
+            : Math.Max(0, available.Width - Padding.Horizontal);
+
         foreach (var child in Children)
         {
             if (!child.IsVisible)
                 continue;
 
-            child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            child.Measure(new Size(childWidth, double.PositiveInfinity));
             w = Math.Max(w, child.DesiredSize.Width);
             h += child.DesiredSize.Height;
         }

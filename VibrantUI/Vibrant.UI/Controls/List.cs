@@ -577,11 +577,15 @@ public class ComboBox : Element
     private TextLayout Layout()
     {
         var text = SelectedItem ?? Placeholder;
-        var key = $"{text}\u0001{FontSize}";
+
+        // 文本必须在右侧箭头之前收住：Java 路径这类长文本超出框宽时以省略号截断，
+        // 否则会直接压出描边、盖到旁边按钮上。Bounds 在排版后才有值，取不到时先不截。
+        var limit = Bounds.Width > 0 ? Math.Max(0, Bounds.Width - Padding.Left - 30) : 0;
+        var key = $"{text}\u0001{FontSize}\u0001{limit:0.##}";
         if (_layout is not null && _key == key)
             return _layout;
 
-        _layout = TextLayout.Build(text, FontSize, false, 0, TextWrap.NoWrap);
+        _layout = TextLayout.Build(text, FontSize, false, limit, TextWrap.NoWrap, 0, limit > 0);
         _key = key;
         return _layout;
     }
