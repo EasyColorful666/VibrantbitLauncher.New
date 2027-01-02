@@ -123,6 +123,57 @@ public static class ModrinthApi
         public bool Primary { get; init; }
     }
 
+    /// <summary>项目详情页的一张画廊图。</summary>
+    public sealed class GalleryImage
+    {
+        public string Url { get; init; } = string.Empty;
+        public string Title { get; init; } = string.Empty;
+        public string Description { get; init; } = string.Empty;
+        public bool Featured { get; init; }
+    }
+
+    /// <summary>
+    /// 项目详情（Modrinth <c>/v2/project/{id}</c>）：概览页展示的完整信息。
+    /// 与搜索结果的精简 <see cref="ProjectInfo"/> 不同，这里带正文、画廊、团队与链接。
+    /// </summary>
+    public sealed class ProjectDetail
+    {
+        public string Id { get; init; } = string.Empty;
+        public string Slug { get; init; } = string.Empty;
+        public string ProjectType { get; init; } = string.Empty;
+        public string Title { get; init; } = string.Empty;
+        public string Description { get; init; } = string.Empty;
+        public string Body { get; init; } = string.Empty;
+        public string IconUrl { get; init; } = string.Empty;
+        public string TeamId { get; init; } = string.Empty;
+        public long Downloads { get; init; }
+        public long Followers { get; init; }
+        public List<string> Categories { get; init; } = new();
+        public List<string> Loaders { get; init; } = new();
+        public List<string> GameVersions { get; init; } = new();
+        public List<GalleryImage> Gallery { get; init; } = new();
+        public string SourceUrl { get; init; } = string.Empty;
+        public string IssuesUrl { get; init; } = string.Empty;
+        public string WikiUrl { get; init; } = string.Empty;
+        public string LicenseName { get; init; } = string.Empty;
+        public DateTimeOffset? Published { get; init; }
+        public DateTimeOffset? Updated { get; init; }
+
+        /// <summary>横幅封面：优先精选图，再退第一张画廊图，最后用图标兜底。</summary>
+        public string CoverUrl
+        {
+            get
+            {
+                var featured = Gallery.FirstOrDefault(g => g.Featured && g.Url.Length > 0);
+                if (featured is not null)
+                    return featured.Url;
+
+                var first = Gallery.FirstOrDefault(g => g.Url.Length > 0);
+                return first is not null ? first.Url : IconUrl;
+            }
+        }
+    }
+
     // ==================== 查询 ====================
 
     /// <summary>
@@ -294,6 +345,112 @@ public static class ModrinthApi
 
         return result;
     }
+
+    /// <summary>
+    /// 取项目详情（概览页用）。连不上或项目不存在返回 null，由页面给出重试入口。
+    /// </summary>
+    public static async Task<ProjectDetail?> GetProjectDetailAsync(
+        string projectIdOrSlug, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(projectIdOrSlug))
+            return null;
+
+        var doc = await GetJsonAsync(
+            $"https://api.modrinth.com/v2/project/{Uri.EscapeDataString(projectIdOrSlug)}", ct);
+
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object)
+            return null;
+
+        return ParseProjectDetail(doc.RootElement);
+    }
+
+    /// <summary>团队成员的展示名（按加入顺序，owner 在前）。失败返回空表。</summary>
+    public static async Task<List<string>> GetTeamMemberNamesAsync(
+        string teamId, CancellationToken ct = default)
+    {
+        var names = new List<string>();
+        if (string.IsNullOrWhiteSpace(teamId))
+            return names;
+
+        var doc = await GetJsonAsync(
+            $"https://api.modrinth.com/v2/team/{Uri.EscapeDataString(teamId)}/members", ct);
+
+        if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Array)
+            return names;
+
+        foreach (var member in doc.RootElement.EnumerateArray())
+        {
+            if (!member.TryGetProperty("user", out var user) || user.ValueKind != JsonValueKind.Object)
+                continue;
+
+            var name = Str(user, "username");
+            if (name.Length > 0 && !names.Contains(name, StringComparer.OrdinalIgnoreCase))
+                names.Add(name);
+        }
+
+        return names;
+    }
+
+    private static ProjectDetail ParseProjectDetail(JsonElement p)
+    {
+        var gallery = new List<GalleryImage>();
+        if (p.TryGetProperty("gallery", out var gs) && gs.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var g in gs.EnumerateArray())
+            {
+                if (g.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                var url = Str(g, "url");
+                if (url.Length == 0)
+                    continue;
+
+                gallery.Add(new GalleryImage
+                {
+                    Url = url,
+                    Title = Str(g, "title"),
+                    Description = Str(g, "description"),
+                    Featured = g.TryGetProperty("featured", out var f) && f.ValueKind == JsonValueKind.True,
+                });
+            }
+        }
+
+        var licenseName = string.Empty;
+        if (p.TryGetProperty("license", out var lic) && lic.ValueKind == JsonValueKind.Object)
+            licenseName = Str(lic, "name").Length > 0 ? Str(lic, "name") : Str(lic, "id");
+
+        return new ProjectDetail
+        {
+            Id = Str(p, "id"),
+            Slug = Str(p, "slug"),
+            ProjectType = Str(p, "project_type"),
+            Title = Str(p, "title"),
+            Description = Str(p, "description"),
+            Body = Str(p, "body"),
+            IconUrl = Str(p, "icon_url"),
+            TeamId = Str(p, "team"),
+            Downloads = p.TryGetProperty("downloads", out var d) && d.ValueKind == JsonValueKind.Number ? d.GetInt64() : 0,
+            Followers = p.TryGetProperty("followers", out var fo) && fo.ValueKind == JsonValueKind.Number ? fo.GetInt64() : 0,
+            Categories = StrArray(p, "categories"),
+            Loaders = StrArray(p, "loaders"),
+            GameVersions = StrArray(p, "game_versions"),
+            Gallery = gallery,
+            SourceUrl = Str(p, "source_url"),
+            IssuesUrl = Str(p, "issues_url"),
+            WikiUrl = Str(p, "wiki_url"),
+            LicenseName = licenseName,
+            Published = DateOrNull(p, "published"),
+            Updated = DateOrNull(p, "updated"),
+        };
+    }
+
+    private static DateTimeOffset? DateOrNull(JsonElement obj, string prop)
+        => obj.ValueKind == JsonValueKind.Object
+           && obj.TryGetProperty(prop, out var el)
+           && el.ValueKind == JsonValueKind.String
+           && DateTimeOffset.TryParse(el.GetString(), out var value)
+            ? value
+            : null;
 
     // ==================== 解析 ====================
 

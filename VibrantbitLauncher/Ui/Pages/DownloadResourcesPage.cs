@@ -98,6 +98,14 @@ public sealed class DownloadResourcesPage : ShellPage
 
     public void SetProjectType(string projectType) => _vm.SetProjectType(projectType);
 
+    /// <summary>从下载中心主页带搜索词跳过来：把词填进搜索框并立刻搜一次。</summary>
+    public void ApplySearch(string query)
+    {
+        _search.Text = query ?? string.Empty;
+        _vm.SearchText = _search.Text;
+        _vm.SearchCommand.Execute(null);
+    }
+
     public override void OnShown()
     {
         _visible = true;
@@ -272,12 +280,8 @@ public sealed class DownloadResourcesPage : ShellPage
     }
 
     /// <summary>
-    /// 点一行资源：进「文件列表」页（选游戏版本与加载器、挑一个具体文件、直接装进实例或另存）。
-    ///
-    /// <para>
-    /// 这一层是原版的关键路径 —— 搜索结果只是「项目」，真正能下载的是项目下的某个文件。
-    /// 之前这里直接拿浏览器打开项目主页，等于把下载这件事丢回给用户手动做。
-    /// </para>
+    /// 点一行资源：先进「资源概览」页（封面、作者、翻译后的简介、图库），
+    /// 在概览里点「下载」才进入文件列表页。
     /// </summary>
     private void OnRowSelected(int index)
     {
@@ -296,8 +300,8 @@ public sealed class DownloadResourcesPage : ShellPage
         // 先把选中态清掉：从详情页返回后再点同一行还能再次进入
         _list.SelectedIndex = -1;
 
-        // 来源一起带过去：CurseForge 的条目要按数字 id 走另一套接口
-        AppServices.Shell?.ShowModDetail(mod.ProjectId, _vm.ProjectType, mod.Source);
+        // 来源一起带过去：CurseForge 的条目会自动跳过概览直接进文件列表
+        AppServices.Shell?.ShowModOverview(mod.ProjectId, _vm.ProjectType, mod.Source);
     }
 
     private void OnSearch()

@@ -54,4 +54,11 @@ public static class IconPaths
     public const string Mic = "M9 4 A3 3 0 0 1 15 4 V11 A3 3 0 0 1 9 11 Z M5.5 11 A6.5 6.5 0 0 0 18.5 11 M12 17.5 V21 M8.5 21 H15.5";
 
     public const string Chat = "M4 5.5 H20 V16 H12 L7.5 20 V16 H4 Z M8 9.5 H16 M8 12.5 H13.5";
+
+    /// <summary>心形：资源概览页的收藏按钮。</summary>
+    public const string Heart = "M12 20 C5.2 14.6 3 11.8 3 8.8 A4.7 4.7 0 0 1 12 6.4 A4.7 4.7 0 0 1 21 8.8 C21 11.8 18.8 14.6 12 20 Z";
+    /// <summary>向上箭头出框：分享 / 复制链接。</summary>
+    public const string Share = "M12 15 V4 M8 8 L12 4 L16 8 M5 13 V19 H19 V13";
+    /// <summary>外链：在 Modrinth 打开。</summary>
+    public const string External = "M14 4 H20 V10 M20 4 L11 13 M10 5 H5 V19 H19 V14";
 }

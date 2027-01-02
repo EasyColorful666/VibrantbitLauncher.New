@@ -335,7 +335,7 @@ public sealed partial class LaunchPage : ShellPage
     }
 
     /// <summary>「添加」：进下载中心并预选原版分类。</summary>
-    private void OnAddInstanceClick() => AppNavigation.NavigateToDownload(0);
+    private void OnAddInstanceClick() => AppNavigation.NavigateToDownload(1);
 
     /// <summary>「版本设置」：带着版本号进版本管理页，直接展开这个实例。</summary>
     private void OnVersionSettingsClick()

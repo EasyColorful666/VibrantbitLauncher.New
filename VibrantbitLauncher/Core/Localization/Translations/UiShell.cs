@@ -236,5 +236,39 @@ internal static class UiShell
         d["正在下载安装…"] = "Downloading and installing…";
         d["本地还没有其它实例可迁移，请先安装另一个版本。"] =
             "No other local instances to migrate from yet. Install another version first.";
+
+        // ===== 下载中心主页（发现页） =====
+        d["发现"] = "Discover";
+        d["游戏版本"] = "Game versions";
+        d["社区资源"] = "Community";
+        d["工具"] = "Tools";
+        d["今天又要玩些什么？"] = "What shall we play today?";
+        d["从 Modrinth 为你挑选的模组、整合包、资源包与光影"] =
+            "Mods, modpacks, resource packs and shaders picked for you from Modrinth";
+        d["搜索模组、整合包、资源包…"] = "Search mods, modpacks, resource packs…";
+        d["正在加载精选资源…"] = "Loading featured resources…";
+        d["无法加载精选资源：{0}"] = "Couldn't load featured resources: {0}";
+        d["热门模组"] = "Popular mods";
+        d["热门整合包"] = "Popular modpacks";
+        d["查看全部 →"] = "View all →";
+
+        // ===== 资源概览页 =====
+        d["收藏"] = "Favorite";
+        d["复制链接"] = "Copy link";
+        d["已收藏"] = "Added to favorites";
+        d["已取消收藏"] = "Removed from favorites";
+        d["链接已复制到剪贴板"] = "Link copied to clipboard";
+        d["在 Modrinth 打开"] = "Open on Modrinth";
+        d["{0}次下载"] = "{0} downloads";
+        d["图库 {0}"] = "Gallery {0}";
+        d["图库"] = "Gallery";
+        d["正在翻译简介…"] = "Translating description…";
+        d["简介由机器翻译，可能存在偏差"] = "Machine-translated — may contain inaccuracies";
+        d["暂无简介"] = "No description";
+        d["这个项目还没有上传图库截图"] = "This project hasn't uploaded any gallery screenshots yet";
+        d["正在加载资源详情…"] = "Loading project details…";
+        d["没有找到这个资源，它可能已被作者下架或设为私有。"] =
+            "Project not found — it may have been taken down or set to private.";
+        d["加载失败：{0}"] = "Failed to load: {0}";
     }
 }

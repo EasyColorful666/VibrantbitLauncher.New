@@ -184,6 +184,6 @@ public sealed class ModsPage : ShellPage
         if (string.IsNullOrEmpty(mod.ProjectId))
             return;
 
-        AppServices.Shell?.ShowModDetail(mod.ProjectId, ModrinthSearchService.TypeMod);
+        AppServices.Shell?.ShowModOverview(mod.ProjectId, ModrinthSearchService.TypeMod, mod.Source);
     }
 }

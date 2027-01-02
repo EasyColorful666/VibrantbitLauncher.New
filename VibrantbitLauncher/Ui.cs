@@ -9,6 +9,13 @@ public static class Ui
 {
     private static int _threadId = -1;
 
+    /// <summary>
+    /// 当前线程正处在一次「同步冲洗」里（没有消息循环时 <see cref="Application.Post"/>
+    /// 会直接执行回调）。回调里若再判非 UI 线程又 Post 回来，就会无限递归 ——
+    /// 真实案例是 Java 列表发布（<c>PublishJavaLists</c>）在离屏自检里把栈撑爆。
+    /// </summary>
+    [ThreadStatic] private static bool _flushing;
+
     public static void MarkUiThread() => _threadId = Environment.CurrentManagedThreadId;
 
     public static bool IsUiThread => _threadId < 0 || Environment.CurrentManagedThreadId == _threadId;
@@ -22,13 +29,21 @@ public static class Ui
             return;
         }
 
-        if (IsUiThread)
+        if (IsUiThread || _flushing)
         {
             action();
             return;
         }
 
-        app.Post(action);
+        _flushing = true;
+        try
+        {
+            app.Post(action);
+        }
+        finally
+        {
+            _flushing = false;
+        }
     }
 
     public static void Invoke(Action action)

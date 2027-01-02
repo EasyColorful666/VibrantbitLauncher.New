@@ -239,7 +239,7 @@ public sealed class Shell
 
         var failed = 0;
 
-        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "p2p", "voice", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail", "welcome", "quickSetup" })
+        foreach (var key in new[] { "launch", "account", "downloadHub", "downloadCenter", "multiplayer", "p2p", "voice", "settings", "versions", "download", "install", "mods", "resources", "java", "news", "modDetail", "modOverview", "welcome", "quickSetup" })
         {
             try
             {
@@ -423,13 +423,25 @@ public sealed class Shell
                 continue;
             }
 
+            if (rawKey == "discover")
+            {
+                RenderLiveDiscover(dir, width, height);
+                continue;
+            }
+
+            if (rawKey == "overview")
+            {
+                RenderLiveOverview(dir, width, height);
+                continue;
+            }
+
             if (rawKey == "skin3d")
             {
                 RenderSkin3D(dir);
                 continue;
             }
 
-            // 下载中心可以指定分类：downloadHub@2 就是「整合包」那一档。
+            // 下载中心可以指定分类：downloadHub@3 就是「整合包」那一档（0 主页 / 1 Minecraft / 2 模组 / 3 整合包）。
             // 不带这个的话，从启动页点进整合包这条路径永远拍不到 —— 而它恰恰是
             // 「跳错页 / 脱了壳」最容易出问题的地方。
             var key = rawKey;
@@ -547,6 +559,89 @@ public sealed class Shell
         data.SaveTo(file);
 
         Console.Error.WriteLine($"[png] live → {path}（{width}×{height}）");
+    }
+
+    /// <summary>把当前页排几遍再离屏渲染成 PNG（自检探针共用）。</summary>
+    private void RenderCurrentToPng(string dir, string name, int width, int height)
+    {
+        for (var pass = 0; pass < 3; pass++)
+        {
+            Root.Measure(new Size(width, height));
+            Root.Arrange(new Rect(0, 0, width, height));
+            Root.Tick(0.016);
+        }
+
+        Root.Measure(new Size(width, height));
+        Root.Arrange(new Rect(0, 0, width, height));
+
+        using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        if (surface is null)
+            return;
+
+        surface.Canvas.Clear(SKColors.White);
+        var rc = new RenderContext(surface.Canvas, 1) { Surface = surface };
+        Root.Render(rc);
+        if (rc.Depth != 0)
+            Console.Error.WriteLine($"[png] {name} 的 Push/Pop 不配对：depth={rc.Depth}");
+
+        using var image = surface.Snapshot();
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        var path = Path.Combine(dir, name + ".png");
+        using var file = File.Create(path);
+        data.SaveTo(file);
+        Console.Error.WriteLine($"[png] {name} → {path}（{width}×{height}）");
+    }
+
+    /// <summary>
+    /// 真实数据样张：下载中心「主页」（发现页）等 Modrinth 搜索与封面图回来再截图。
+    /// 只在 <c>VBL_PAGES=discover</c> 时跑。
+    /// </summary>
+    private void RenderLiveDiscover(string dir, int width, int height)
+    {
+        System.Diagnostics.Trace.Listeners.Add(
+            new System.Diagnostics.TextWriterTraceListener(Console.Error) { TraceOutputOptions = 0 });
+
+        ShowPage("downloadHub");
+        var hub = _current as DownloadHubPage;
+        var discover = hub?.Discover;
+
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline && (discover?.CardCount ?? 0) == 0)
+            Thread.Sleep(100);
+
+        // 再给封面图一点落盘时间（卡片在封面到达后会自动重绘）
+        if ((discover?.CardCount ?? 0) > 0)
+            Thread.Sleep(2500);
+
+        Console.Error.WriteLine($"[live] 发现页卡片数 = {discover?.CardCount ?? -1}");
+        RenderCurrentToPng(dir, "discover", width, height);
+    }
+
+    /// <summary>
+    /// 真实数据样张：资源概览页（Sodium）等详情与简介翻译都回来再截图。
+    /// 只在 <c>VBL_PAGES=overview</c> 时跑。
+    /// </summary>
+    private void RenderLiveOverview(string dir, int width, int height)
+    {
+        System.Diagnostics.Trace.Listeners.Add(
+            new System.Diagnostics.TextWriterTraceListener(Console.Error) { TraceOutputOptions = 0 });
+
+        ShowModOverview("AANobbMI", ModrinthSearchService.TypeMod);
+        var page = _current as ModOverviewPage;
+
+        var deadline = DateTime.UtcNow.AddSeconds(25);
+        while (DateTime.UtcNow < deadline && page is not null && !page.IsReady && page.LoadState != 2)
+            Thread.Sleep(100);
+
+        var translateDeadline = DateTime.UtcNow.AddSeconds(18);
+        while (DateTime.UtcNow < translateDeadline && page is not null && !page.TranslationDone)
+            Thread.Sleep(150);
+
+        // 等横幅封面 / 图标下载解码完成
+        Thread.Sleep(1500);
+
+        Console.Error.WriteLine($"[live] 概览页 state={page?.LoadState} 翻译完成={page?.TranslationDone}");
+        RenderCurrentToPng(dir, "overview", width, height);
     }
 
     /// <summary>
@@ -798,6 +893,7 @@ public sealed class Shell
         Register("java", () => new JavaDownloadPage());
         Register("news", () => new NewsDetailPage());
         Register("modDetail", () => new ModDetailPage());
+        Register("modOverview", () => new ModOverviewPage());
 
         AppNavigation.Navigator = key =>
         {
@@ -847,6 +943,7 @@ public sealed class Shell
         "java" => new JavaDownloadPage(),
         "news" => new NewsDetailPage(),
         "modDetail" => new ModDetailPage(),
+        "modOverview" => new ModOverviewPage(),
         _ => new LaunchPage()
     };
 
@@ -1296,6 +1393,21 @@ public sealed class Shell
         ShowPage("modDetail");
 
         if (_current is ModDetailPage page)
+            _ = page.LoadForProject(projectId, projectType, source);
+    }
+
+    /// <summary>
+    /// 打开资源概览页（列表 → 概览 → 点「下载」才进文件列表页）。
+    /// CurseForge 条目没有统一详情接口，概览页会自己转去文件列表。
+    /// </summary>
+    public void ShowModOverview(string projectId, string? projectType = null, string? source = null)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+            return;
+
+        ShowPage("modOverview");
+
+        if (_current is ModOverviewPage page)
             _ = page.LoadForProject(projectId, projectType, source);
     }
 

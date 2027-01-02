@@ -459,7 +459,7 @@ namespace VibrantbitLauncher.ViewModels.Pages
 
             // 整合包是下载中心的第 2 个分类（1 是模组、3 是数据包）。
             // 以前直接导航到 "download"，那是 hub 里的子页，脱壳后只剩一张没有页头的版本列表。
-            OpenModpackDownloadCommand = new RelayCommand(() => AppNavigation.NavigateToDownload(2));
+            OpenModpackDownloadCommand = new RelayCommand(() => AppNavigation.NavigateToDownload(3));
 
             CancelJavaSetupCommand = new RelayCommand(() =>
             {
@@ -575,12 +575,13 @@ namespace VibrantbitLauncher.ViewModels.Pages
         /// </summary>
         private void PublishJavaLists()
         {
-            if (!Ui.IsUiThread)
-            {
-                Ui.Post(PublishJavaLists);
-                return;
-            }
+            // 线程判断交给 Ui.Post：在 UI 线程它直接执行。这里若再自己判一次
+            // 「非 UI 线程就重投」，离屏自检（没有消息循环，Post 同步冲洗）会无限递归把栈撑爆。
+            Ui.Post(PublishJavaListsCore);
+        }
 
+        private void PublishJavaListsCore()
+        {
             javaVersions.Clear();
             foreach (var j in asyncJavas)
                 javaVersions.Add(j.JavaVersion);

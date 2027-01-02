@@ -13,7 +13,7 @@ namespace VibrantbitLauncher.Pages;
 /// </summary>
 public sealed class DownloadHubPage : ShellPage
 {
-    /// <summary>分类序号 → Modrinth 项目类型；0 是原版游戏，6 是 Java 运行环境。</summary>
+    /// <summary>分类序号（0 起）→ Modrinth 项目类型；2..6 依次是模组 / 整合包 / 数据包 / 资源包 / 光影。</summary>
     private static readonly string[] ResourceTypes =
     {
         ModrinthSearchService.TypeMod,
@@ -23,7 +23,10 @@ public sealed class DownloadHubPage : ShellPage
         ModrinthSearchService.TypeShader
     };
 
-    private const int JavaCategoryIndex = 6;
+    private const int DiscoverIndex = 0;
+    private const int MinecraftIndex = 1;
+    private const int ResourceStartIndex = 2;
+    private const int JavaCategoryIndex = 7;
 
     private readonly Dictionary<int, ShellPage> _pages = new();
     private readonly Dictionary<int, NavItem> _items = new();
@@ -49,8 +52,10 @@ public sealed class DownloadHubPage : ShellPage
     /// </summary>
     private static int _lastCategory;
 
+    /// <summary>全部子分类，顺序与 <see cref="Groups"/> 展开后一致。</summary>
     private static readonly (string Text, string Icon)[] Categories =
     {
+        ("主页", IconPaths.Home),
         ("Minecraft", IconPaths.Globe),
         ("模组", IconPaths.Apps),
         ("整合包", IconPaths.Box),
@@ -58,6 +63,18 @@ public sealed class DownloadHubPage : ShellPage
         ("资源包", IconPaths.Page),
         ("光影", IconPaths.Preview),
         ("Java", IconPaths.Code)
+    };
+
+    /// <summary>
+    /// 子导航的两层结构：分组标题 + 该组下的分类序号。
+    /// 上半是「发现 / 游戏版本」，中间是「社区资源」（五项），底部是「工具」。
+    /// </summary>
+    private static readonly (string Title, int[] Items)[] Groups =
+    {
+        ("发现", new[] { DiscoverIndex }),
+        ("游戏版本", new[] { MinecraftIndex }),
+        ("社区资源", new[] { ResourceStartIndex, ResourceStartIndex + 1, ResourceStartIndex + 2, ResourceStartIndex + 3, ResourceStartIndex + 4 }),
+        ("工具", new[] { JavaCategoryIndex })
     };
 
     public DownloadHubPage()
@@ -102,6 +119,9 @@ public sealed class DownloadHubPage : ShellPage
         }
     }
 
+    /// <summary>当前分类页里的「主页」（发现页）实例；自检探针用。</summary>
+    internal DiscoverPage? Discover => _pages.TryGetValue(DiscoverIndex, out var page) ? page as DiscoverPage : null;
+
     public override void OnHidden()
     {
         foreach (var page in _pages.Values)
@@ -110,16 +130,28 @@ public sealed class DownloadHubPage : ShellPage
 
     private void BuildCategories()
     {
-        for (var i = 0; i < Categories.Length; i++)
+        foreach (var (title, indices) in Groups)
         {
-            var (text, icon) = Categories[i];
-            var index = i;
+            if (_categoryHost.Count > 0)
+                _categoryHost.Add(new Border { Height = 8 });
 
-            var item = new NavItem(text) { IconData = icon, Height = 36 };
-            item.Click += () => Select(index);
+            _categoryHost.Add(new TextBlock(title, 11, true)
+            {
+                Foreground = Theme.Current.TextTertiary,
+                Margin = new Thickness(10, 2, 0, 4)
+            });
 
-            _items[index] = item;
-            _categoryHost.Add(item);
+            foreach (var index in indices)
+            {
+                var (text, icon) = Categories[index];
+                var captured = index;
+
+                var item = new NavItem(text) { IconData = icon, Height = 36 };
+                item.Click += () => Select(captured);
+
+                _items[index] = item;
+                _categoryHost.Add(item);
+            }
         }
     }
 
@@ -170,10 +202,20 @@ public sealed class DownloadHubPage : ShellPage
 
         ShellPage page;
 
-        if (index == 0)
+        if (index == DiscoverIndex)
+        {
+            var discover = new DiscoverPage();
+            discover.OpenCategory = OpenCategory;
+            page = discover;
+        }
+        else if (index == MinecraftIndex)
+        {
             page = new DownloadPage();
+        }
         else if (index == JavaCategoryIndex)
+        {
             page = new JavaDownloadPage();
+        }
         else
         {
             var resources = new DownloadResourcesPage();
@@ -186,7 +228,29 @@ public sealed class DownloadHubPage : ShellPage
     }
 
     private static string ResourceTypeFor(int index)
-        => index - 1 >= 0 && index - 1 < ResourceTypes.Length
-            ? ResourceTypes[index - 1]
+        => index >= ResourceStartIndex && index < ResourceStartIndex + ResourceTypes.Length
+            ? ResourceTypes[index - ResourceStartIndex]
             : ResourceTypes[0];
+
+    private static int IndexForProjectType(string projectType) => projectType switch
+    {
+        ModrinthSearchService.TypeModpack => ResourceStartIndex + 1,
+        ModrinthSearchService.TypeDatapack => ResourceStartIndex + 2,
+        ModrinthSearchService.TypeResourcePack => ResourceStartIndex + 3,
+        ModrinthSearchService.TypeShader => ResourceStartIndex + 4,
+        _ => ResourceStartIndex
+    };
+
+    /// <summary>发现页点「查看全部 →」或提交搜索：切到对应资源分类，可选把搜索词带过去。</summary>
+    private void OpenCategory(string projectType, string? query)
+    {
+        var index = IndexForProjectType(projectType);
+        Select(index);
+
+        if (string.IsNullOrWhiteSpace(query))
+            return;
+
+        if (_pages.TryGetValue(index, out var page) && page is DownloadResourcesPage resources)
+            resources.ApplySearch(query!);
+    }
 }

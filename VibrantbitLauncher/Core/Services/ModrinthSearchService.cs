@@ -134,6 +134,39 @@ namespace VibrantbitLauncher.Services
             [JsonPropertyName("categories")] public List<string> Categories { get; set; } = new();
             [JsonPropertyName("display_categories")] public List<string> DisplayCategories { get; set; } = new();
             [JsonPropertyName("versions")] public List<string> Versions { get; set; } = new();
+
+            /// <summary>项目类型（mod / modpack / resourcepack / shader / plugin）。</summary>
+            [JsonPropertyName("project_type")] public string ProjectType { get; set; } = string.Empty;
+
+            /// <summary>画廊截图地址（搜索结果里带的是 CDN 直链，可直接作卡片封面）。</summary>
+            [JsonPropertyName("gallery")] public List<string>? Gallery { get; set; }
+
+            /// <summary>作者精选的封面图；没设置时为空。</summary>
+            [JsonPropertyName("featured_gallery")] public string? FeaturedGallery { get; set; }
+
+            /// <summary>项目主色（Modrinth 给的 24 位整数，作封面兜底底色）。</summary>
+            [JsonPropertyName("color")] public long? Color { get; set; }
+
+            /// <summary>卡片封面：精选图 → 第一张画廊图 → 图标。</summary>
+            public string CoverUrl
+            {
+                get
+                {
+                    if (!string.IsNullOrWhiteSpace(FeaturedGallery))
+                        return FeaturedGallery!;
+
+                    if (Gallery is { Count: > 0 })
+                    {
+                        foreach (var url in Gallery)
+                        {
+                            if (!string.IsNullOrWhiteSpace(url))
+                                return url;
+                        }
+                    }
+
+                    return IconUrl ?? string.Empty;
+                }
+            }
         }
 
         private sealed class SearchResponse
