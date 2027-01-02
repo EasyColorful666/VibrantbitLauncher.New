@@ -159,7 +159,10 @@ public static class ModrinthApi
         public DateTimeOffset? Published { get; init; }
         public DateTimeOffset? Updated { get; init; }
 
-        /// <summary>横幅封面：优先精选图，再退第一张画廊图，最后用图标兜底。</summary>
+        /// <summary>
+        /// 横幅封面：优先精选图，再退第一张画廊图。没有画廊图时返回空串 ——
+        /// 别拿项目图标（正方形小图）去铺 5:1 的横幅，那会被放大成一整屏糊掉的像素画。
+        /// </summary>
         public string CoverUrl
         {
             get
@@ -169,7 +172,7 @@ public static class ModrinthApi
                     return featured.Url;
 
                 var first = Gallery.FirstOrDefault(g => g.Url.Length > 0);
-                return first is not null ? first.Url : IconUrl;
+                return first is not null ? first.Url : string.Empty;
             }
         }
     }

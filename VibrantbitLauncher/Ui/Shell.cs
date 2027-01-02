@@ -626,7 +626,11 @@ public sealed class Shell
         System.Diagnostics.Trace.Listeners.Add(
             new System.Diagnostics.TextWriterTraceListener(Console.Error) { TraceOutputOptions = 0 });
 
-        ShowModOverview("AANobbMI", ModrinthSearchService.TypeMod);
+        var projectId = Environment.GetEnvironmentVariable("VBL_OVERVIEW_ID");
+        if (string.IsNullOrWhiteSpace(projectId))
+            projectId = "AANobbMI";
+
+        ShowModOverview(projectId, ModrinthSearchService.TypeMod);
         var page = _current as ModOverviewPage;
 
         var deadline = DateTime.UtcNow.AddSeconds(25);
@@ -947,9 +951,23 @@ public sealed class Shell
         _ => new LaunchPage()
     };
 
+    /// <summary>
+    /// 「无」背景（以及纯色解析失败）时画布铺的底色。
+    ///
+    /// <para>
+    /// 浅色主题里 Canvas 和 Surface 都是纯白：去掉描边后白卡片直接融进白底，看不见边界。
+    /// 这里压一层很浅的冷灰（比纯白暗一点点），卡片、输入框、分组都能重新立起来；
+    /// 深色主题本来就有层次，继续用 Canvas。
+    /// </para>
+    /// </summary>
+    private static Color CanvasBackdrop(Theme theme)
+        => theme.Canvas == theme.Surface
+            ? theme.CanvasSubtle.Blend(theme.Hairline, 0.7)
+            : theme.Canvas;
+
     private void ApplyChrome()
     {
-        Root.Background = Theme.Current.Canvas;
+        Root.Background = CanvasBackdrop(Theme.Current);
 
         // 外壳自己也要过一遍主题：标题栏和导航舱的"液态磨砂"就是从这里的 rail / 玻璃材质来的。
         // 以前只有页面走 ThemePainter，外壳的轨道色一直是缺的（只是白底上看不出来）。
@@ -1342,7 +1360,7 @@ public sealed class Shell
         if (string.IsNullOrEmpty(_currentKey))
             return;
 
-        Root.Background = Theme.Current.Canvas;
+        Root.Background = CanvasBackdrop(Theme.Current);
         BuildBrand();
         ApplyBackgroundVisual();
 
@@ -1699,7 +1717,7 @@ public sealed class Shell
             _dynamicWallpaper.Stop();
             _dynamicWallpaper.IsVisible = false;
             _wallpaperScrim.IsVisible = false;
-            Root.Background = theme.Canvas;
+            Root.Background = CanvasBackdrop(theme);
             return;
         }
 
@@ -1709,7 +1727,7 @@ public sealed class Shell
             _dynamicWallpaper.Stop();
             _dynamicWallpaper.IsVisible = false;
             _wallpaperScrim.IsVisible = false;
-            Root.Background = SettingsService.TryParseColor(message.ColorHex, out var color) ? color : theme.Canvas;
+            Root.Background = SettingsService.TryParseColor(message.ColorHex, out var color) ? color : CanvasBackdrop(theme);
             return;
         }
 

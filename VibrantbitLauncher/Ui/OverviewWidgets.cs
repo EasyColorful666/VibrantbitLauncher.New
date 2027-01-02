@@ -129,6 +129,14 @@ public sealed class OverviewBanner : Element
             ctx.DrawImageUniform(_cover, rect, crop: true);
             ctx.Pop();
         }
+        else
+        {
+            // 没有画廊图的项目（比如 Fabric API 只传了图标）：用项目取色铺一块斜向渐变，
+            // 比纯色底更有层次，也能托住左下角的白字。
+            ctx.PushClipRound(rect, Radius);
+            DrawFallbackGradient(ctx, rect, fallback);
+            ctx.Pop();
+        }
 
         // 底部压暗：白色图标 / 标题在任何亮色封面上都读得清
         ctx.PushClipRound(rect, Radius);
@@ -167,6 +175,28 @@ public sealed class OverviewBanner : Element
         }
 
         ctx.StrokeRoundRect(rect.Deflate(0.5), Radius, Color.FromArgb(38, 255, 255, 255), 1);
+    }
+
+    private static void DrawFallbackGradient(RenderContext ctx, Rect rect, Color baseColor)
+    {
+        var light = baseColor.Blend(Color.FromRgb(255, 255, 255), 0.18);
+        var deep = baseColor.Blend(Color.FromRgb(0, 0, 0), 0.52);
+
+        using var paint = new SKPaint { IsAntialias = true };
+        using var shader = SKShader.CreateLinearGradient(
+            new SKPoint((float)rect.X, (float)rect.Y),
+            new SKPoint((float)rect.Right, (float)rect.Bottom),
+            new[]
+            {
+                new SKColor(light.R, light.G, light.B, 255),
+                new SKColor(deep.R, deep.G, deep.B, 255)
+            },
+            null,
+            SKShaderTileMode.Clamp);
+        paint.Shader = shader;
+        ctx.Canvas.DrawRect(
+            new SKRect((float)rect.X, (float)rect.Y, (float)rect.Right, (float)rect.Bottom),
+            paint);
     }
 
     private static void DrawScrim(RenderContext ctx, Rect rect)
