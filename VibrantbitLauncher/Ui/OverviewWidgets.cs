@@ -42,8 +42,8 @@ public sealed class OverviewBanner : Element
         _meta = meta ?? string.Empty;
         _coverUrl = coverUrl ?? string.Empty;
         _iconUrl = iconUrl ?? string.Empty;
-        _cover = CoverImages.Peek(_coverUrl);
-        _icon = CoverImages.Peek(_iconUrl);
+        _cover = CoverImages.Peek(_coverUrl, CoverImages.Kind.Banner);
+        _icon = CoverImages.Peek(_iconUrl, CoverImages.Kind.Icon);
         _layoutKey = string.Empty;
         _titleLayout = null;
         _metaLayout = null;
@@ -51,12 +51,12 @@ public sealed class OverviewBanner : Element
         if (!string.IsNullOrWhiteSpace(_coverUrl))
         {
             var url = _coverUrl;
-            CoverImages.Request(url, () =>
+            CoverImages.Request(url, CoverImages.Kind.Banner, () =>
             {
                 if (!string.Equals(_coverUrl, url, StringComparison.Ordinal))
                     return;
 
-                _cover = CoverImages.Peek(url);
+                _cover = CoverImages.Peek(url, CoverImages.Kind.Banner);
                 InvalidateRender();
             });
         }
@@ -64,12 +64,12 @@ public sealed class OverviewBanner : Element
         if (!string.IsNullOrWhiteSpace(_iconUrl))
         {
             var url = _iconUrl;
-            CoverImages.Request(url, () =>
+            CoverImages.Request(url, CoverImages.Kind.Icon, () =>
             {
                 if (!string.Equals(_iconUrl, url, StringComparison.Ordinal))
                     return;
 
-                _icon = CoverImages.Peek(url);
+                _icon = CoverImages.Peek(url, CoverImages.Kind.Icon);
                 InvalidateRender();
             });
         }
@@ -866,13 +866,13 @@ public sealed class GalleryTile : Element
         Height = ThumbHeight + (string.IsNullOrWhiteSpace(_caption) ? 0 : 22);
         IsInteractive = true;
         Cursor = CursorKind.Hand;
-        _image = CoverImages.Peek(_url);
+        _image = CoverImages.Peek(_url, CoverImages.Kind.Thumb);
 
         if (!string.IsNullOrWhiteSpace(_url))
         {
-            CoverImages.Request(_url, () =>
+            CoverImages.Request(_url, CoverImages.Kind.Thumb, () =>
             {
-                _image = CoverImages.Peek(_url);
+                _image = CoverImages.Peek(_url, CoverImages.Kind.Thumb);
                 InvalidateRender();
             });
         }

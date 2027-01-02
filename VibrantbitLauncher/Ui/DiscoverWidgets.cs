@@ -68,43 +68,115 @@ internal static class DiscoverPalette
 /// 封面图的内存缓存与异步加载。
 ///
 /// <para>
-/// 磁盘缓存交给 <see cref="Helpers.RemoteImageCache"/>（按 URL 落文件），这里只把
-/// 解码后的 <see cref="SKImage"/> 留在内存里，供自绘卡片直接用。同一张图被多张卡片
-/// 同时请求时只下载一次，下载完统一回调。
+/// 磁盘缓存交给 <see cref="Helpers.RemoteImageCache"/>（按 URL 落文件）。解码时按展示尺寸
+/// 降采样：Modrinth 画廊原图动辄 1920×1057，整图解码一张就是 7.7MB 原生内存，
+/// 十几张卡片能吃掉几十 MB。卡片 / 缩略图 / 图标 / 横幅各留一档宽度（见 <see cref="MaxWidth"/>）。
+/// </para>
+///
+/// <para>
+/// 内存里按解码后的字节数做 LRU（上限 <see cref="BudgetBytes"/>）。同一张图被多张卡片
+/// 同时请求时只下载一次，下载完统一回调。被淘汰的图只丢引用、不 Dispose ——
+/// 控件手里可能还握着它，等没人引用后由 <see cref="Helpers.MemoryTrim"/> 的强制回收连原生内存一起还掉。
 /// </para>
 /// </summary>
 internal static class CoverImages
 {
-    private static readonly Dictionary<string, SKImage?> Done = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, List<Action>> Waiting = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>这张图要画多大：决定解码时的降采样档位，也参与缓存键。</summary>
+    internal enum Kind
+    {
+        Icon,
+        Card,
+        Banner,
+        Thumb
+    }
 
-    public static SKImage? Peek(string? url)
+    private sealed class Entry
+    {
+        public Entry(string key, SKImage? image)
+        {
+            Key = key;
+            Image = image;
+            Bytes = image is null ? 0L : (long)image.Width * image.Height * 4;
+        }
+
+        public string Key { get; }
+        public SKImage? Image { get; }
+        public long Bytes { get; }
+    }
+
+    /// <summary>解码后像素总占用上限。超过就淘汰最久没被碰过的那张。</summary>
+    private const long BudgetBytes = 10L * 1024 * 1024;
+
+    private static readonly object Sync = new();
+    private static readonly Dictionary<string, LinkedListNode<Entry>> Cache = new(StringComparer.Ordinal);
+    private static readonly LinkedList<Entry> Lru = new();
+    private static readonly Dictionary<string, List<Action>> Waiting = new(StringComparer.Ordinal);
+    private static long _bytes;
+
+    private static string MakeKey(string url, Kind kind) => (char)('0' + (int)kind) + "|" + url;
+
+    private static int MaxWidth(Kind kind) => kind switch
+    {
+        Kind.Icon => 144,
+        Kind.Card => 440,
+        Kind.Banner => 1200,
+        _ => 400
+    };
+
+    public static SKImage? Peek(string? url, Kind kind = Kind.Card)
     {
         if (string.IsNullOrWhiteSpace(url))
             return null;
 
-        return Done.TryGetValue(url, out var image) ? image : null;
+        lock (Sync)
+        {
+            if (!Cache.TryGetValue(MakeKey(url, kind), out var node))
+                return null;
+
+            Lru.Remove(node);
+            Lru.AddLast(node);
+            return node.Value.Image;
+        }
     }
 
-    public static void Request(string? url, Action onReady)
+    public static void Request(string? url, Kind kind, Action onReady)
     {
         if (string.IsNullOrWhiteSpace(url))
             return;
 
-        if (Done.ContainsKey(url))
-            return;
-
-        if (Waiting.TryGetValue(url, out var list))
+        var key = MakeKey(url, kind);
+        lock (Sync)
         {
-            list.Add(onReady);
-            return;
+            if (Cache.ContainsKey(key))
+                return;
+
+            if (Waiting.TryGetValue(key, out var list))
+            {
+                list.Add(onReady);
+                return;
+            }
+
+            Waiting[key] = new List<Action> { onReady };
         }
 
-        Waiting[url] = new List<Action> { onReady };
-        _ = LoadAsync(url!);
+        _ = LoadAsync(key, url!, kind);
     }
 
-    private static async Task LoadAsync(string url)
+    /// <summary>
+    /// 闲置回收时清空缓存：还挂在控件上的图不受影响；已经离开页面的图就此失去最后一个引用，
+    /// 紧随其后的强制 GC 会把对应的原生像素内存一起收走。
+    /// </summary>
+    public static void Clear()
+    {
+        lock (Sync)
+        {
+            Cache.Clear();
+            Lru.Clear();
+            _bytes = 0;
+        }
+    }
+
+    private static async Task LoadAsync(string key, string url, Kind kind)
     {
         SKImage? image = null;
         try
@@ -113,31 +185,119 @@ internal static class CoverImages
             // 无头截图没有消息循环，续体落在线程池上也直接改（探针此刻没在渲染）。
             var path = await Helpers.RemoteImageCache.LoadAsync(url);
             if (!string.IsNullOrEmpty(path))
-            {
-                using var bmp = SKBitmap.Decode(path);
-                if (bmp is not null)
-                    image = SKImage.FromBitmap(bmp);
-            }
+                image = DecodeScaled(path, MaxWidth(kind));
         }
         catch (Exception)
         {
             image = null;
         }
 
-        Done[url] = image;
-        if (Waiting.Remove(url, out var callbacks))
+        List<Action>? callbacks;
+        lock (Sync)
         {
-            foreach (var callback in callbacks)
+            Waiting.Remove(key, out callbacks);
+            AddLocked(key, image);
+        }
+
+        if (callbacks is null)
+            return;
+
+        foreach (var callback in callbacks)
+        {
+            try
             {
-                try
+                callback();
+            }
+            catch (Exception)
+            {
+                // 单张图失败不该影响别的卡片
+            }
+        }
+    }
+
+    private static void AddLocked(string key, SKImage? image)
+    {
+        if (Cache.TryGetValue(key, out var existing))
+        {
+            Lru.Remove(existing);
+            Lru.AddLast(existing);
+            return;
+        }
+
+        var entry = new Entry(key, image);
+        Cache[key] = Lru.AddLast(entry);
+        _bytes += entry.Bytes;
+
+        while (_bytes > BudgetBytes && Lru.First is { } oldest)
+        {
+            Lru.RemoveFirst();
+            Cache.Remove(oldest.Value.Key);
+            _bytes -= oldest.Value.Bytes;
+        }
+    }
+
+    /// <summary>
+    /// 按目标宽度降采样解码。先请编解码器直接按比例解（JPEG / PNG / WebP 都支持），
+    /// 解不了（少见的格式）再退回整图解码后画进缩小后的表面。
+    /// </summary>
+    private static SKImage? DecodeScaled(string path, int maxWidth)
+    {
+        try
+        {
+            using var codec = SKCodec.Create(path);
+            if (codec is not null)
+            {
+                var info = codec.Info;
+                if (info.Width > maxWidth && info.Width > 0 && info.Height > 0)
                 {
-                    callback();
+                    var scaled = codec.GetScaledDimensions(maxWidth / (float)info.Width);
+                    var w = Math.Max(1, scaled.Width);
+                    var h = Math.Max(1, scaled.Height);
+                    if (w <= maxWidth + 2)
+                    {
+                        var target = new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
+                        using var scaledBitmap = new SKBitmap(target);
+                        var decoded = codec.GetPixels(target, scaledBitmap.GetPixels());
+                        if (decoded is SKCodecResult.Success or SKCodecResult.IncompleteInput)
+                            return SKImage.FromBitmap(scaledBitmap);
+                    }
                 }
-                catch (Exception)
+                else
                 {
-                    // 单张图失败不该影响别的卡片
+                    var target = new SKImageInfo(info.Width, info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+                    using var bitmap = new SKBitmap(target);
+                    var decoded = codec.GetPixels(target, bitmap.GetPixels());
+                    if (decoded is SKCodecResult.Success or SKCodecResult.IncompleteInput)
+                        return SKImage.FromBitmap(bitmap);
                 }
             }
+        }
+        catch (Exception)
+        {
+            // 落到下面的整图兜底
+        }
+
+        try
+        {
+            using var full = SKBitmap.Decode(path);
+            if (full is null)
+                return null;
+
+            if (full.Width <= maxWidth || full.Width <= 0 || full.Height <= 0)
+                return SKImage.FromBitmap(full);
+
+            var w = maxWidth;
+            var h = Math.Max(1, (int)Math.Round(full.Height * (maxWidth / (double)full.Width)));
+            using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+            surface.Canvas.Clear(SKColors.Transparent);
+            using var fullImage = SKImage.FromBitmap(full);
+            surface.Canvas.DrawImage(fullImage, new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear), null);
+            using var pixmap = surface.PeekPixels();
+            return pixmap is null ? null : SKImage.FromPixelCopy(pixmap);
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 }
@@ -293,15 +453,15 @@ public sealed class FanDeck : Element
             _metas.Add(TextLayout.Build(item.DownloadsText, 11.5, false, 0, TextWrap.NoWrap));
 
             var url = item.CoverUrl;
-            _covers.Add(CoverImages.Peek(url));
+            _covers.Add(CoverImages.Peek(url, CoverImages.Kind.Card));
             var index = _items.Count - 1;
             if (!string.IsNullOrWhiteSpace(url))
             {
-                CoverImages.Request(url, () =>
+                CoverImages.Request(url, CoverImages.Kind.Card, () =>
                 {
                     if (index < _items.Count && string.Equals(_items[index].CoverUrl, url, StringComparison.Ordinal))
                     {
-                        _covers[index] = CoverImages.Peek(url);
+                        _covers[index] = CoverImages.Peek(url, CoverImages.Kind.Card);
                         InvalidateRender();
                     }
                 });
@@ -569,19 +729,19 @@ public sealed class DiscoverCard : Element
     {
         _item = item;
         _coverUrl = item.CoverUrl;
-        _cover = CoverImages.Peek(_coverUrl);
+        _cover = CoverImages.Peek(_coverUrl, CoverImages.Kind.Card);
         _layoutWidth = -1;
         _title = null;
         _meta = null;
 
         if (!string.IsNullOrWhiteSpace(_coverUrl))
         {
-            CoverImages.Request(_coverUrl, () =>
+            CoverImages.Request(_coverUrl, CoverImages.Kind.Card, () =>
             {
                 if (_item is null || !string.Equals(_coverUrl, _item.CoverUrl, StringComparison.Ordinal))
                     return;
 
-                _cover = CoverImages.Peek(_coverUrl);
+                _cover = CoverImages.Peek(_coverUrl, CoverImages.Kind.Card);
                 InvalidateRender();
             });
         }

@@ -127,7 +127,7 @@ internal static class Program
             // 帧循环（下一句）是阻塞的，所以回收循环必须在这之前挂上去。
             // 启动器是常驻的：首屏画完之后那几块像素缓冲、字体位图和 JIT 代码页就不再变热，
             // 闲置时交还给系统，任务管理器上的内存才不会一直停在高位。
-            StartIdleMemoryTrim();
+            StartIdleMemoryTrim(app);
 
             shell.Start();
 
@@ -158,29 +158,64 @@ internal static class Program
     }
 
     /// <summary>
-    /// 闲置回收：启动稳定后做一次，之后每 90 秒一次。
+    /// 闲置回收：界面停手 0.8 秒后做一次完整回收（清缓存 + GC + 换出工作集），
+    /// 之后只要一直闲着每 1 秒轻量换出一次工作集，每 90 秒补一次完整回收。
     ///
     /// <para>
     /// 用一次性 <see cref="Task"/> 而不是 <c>DispatcherTimer</c>：这个循环跟界面无关，
-    /// 跑了也不该让帧循环多醒一次。间隔取 90 秒 —— 太密会和"每帧重绘"抢同一批页，
-    /// 表现成界面偶尔顿一下；太长又等于没做。
+    /// 跑了也不该让帧循环多醒一次。判断"闲着"看窗口绘制计数（<see cref="Application.PaintCount"/>）：
+    /// 悬停动效、页面转场、远程图片一张张到位都会画帧，只要还在画就说明内存正热，
+    /// 这时回收只会把马上要用的页换出去、下一帧又缺页读回来。停手后的第一次回收
+    /// 才会真正把冷页和死掉的图片内存还回去 —— 任务管理器上的占用就是这么降下来的。
+    /// </para>
+    ///
+    /// <para>
+    /// 闲着的时候帧循环和后台线程仍会零星碰页，工作集换出去之后还会慢慢爬回十来 MB，
+    /// 所以安静期间每隔 1 秒只做一次便宜的"换出"（不 GC、不清缓存），把它按在低位。
     /// </para>
     /// </summary>
-    private static void StartIdleMemoryTrim()
+    private static void StartIdleMemoryTrim(Application app)
     {
         _ = Task.Run(async () =>
         {
             try
             {
-                // 首屏 + 各页面 warmup 之后的第一次回收。前面那段是启动期，
-                // 正在拼命分配，这时候抽走工作集只会让启动更慢。
-                await Task.Delay(TimeSpan.FromSeconds(12)).ConfigureAwait(false);
-                MemoryTrim.Trim();
+                var lastPaints = app.PaintCount;
+                var trimmedPaints = int.MinValue;
+                var quietSince = Environment.TickCount64;
+                var lastTrimAt = Environment.TickCount64;
+                var lastLightAt = Environment.TickCount64;
 
                 while (true)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(90)).ConfigureAwait(false);
-                    MemoryTrim.Trim();
+                    await Task.Delay(400).ConfigureAwait(false);
+
+                    var paints = app.PaintCount;
+                    var now = Environment.TickCount64;
+
+                    if (paints != lastPaints)
+                    {
+                        lastPaints = paints;
+                        quietSince = now;
+                        continue;
+                    }
+
+                    var quietFor = now - quietSince;
+                    if (quietFor < 800)
+                        continue;
+
+                    if (paints != trimmedPaints || now - lastTrimAt >= 90_000)
+                    {
+                        trimmedPaints = paints;
+                        lastTrimAt = now;
+                        lastLightAt = now;
+                        MemoryTrim.Trim();
+                    }
+                    else if (now - lastLightAt >= 1000)
+                    {
+                        lastLightAt = now;
+                        MemoryTrim.TrimWorkingSet();
+                    }
                 }
             }
             catch (Exception ex)

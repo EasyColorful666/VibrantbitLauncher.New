@@ -45,6 +45,39 @@ internal static class MemoryTrim
 
         try
         {
+            // 先把"没人引用但还挂在终结器队列上"的原生对象收干净：解码后的位图 / SKImage
+            // 占的是 Skia 的原生内存，托管侧只有一个几十字节的包装，GC 看不到那几十 MB，
+            // 不主动催的话要等下次内存压力才释放。封面缓存先清空，离开的页面才能失去最后引用。
+            global::VibrantbitLauncher.CoverImages.Clear();
+
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+            GC.WaitForPendingFinalizers();
+
+            // 字形缓存 / 资源缓存也在 Skia 的原生堆里，翻过几页之后能涨到好几 MB；
+            // 闲置时倒掉，下次画字按需重建。
+            try { SkiaSharp.SKGraphics.PurgeAllCaches(); } catch (Exception) { /* 腾不出来就算了 */ }
+
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
+        }
+        catch (Exception)
+        {
+            // 回收失败不影响界面
+        }
+
+        TrimWorkingSet();
+    }
+
+    /// <summary>
+    /// 只把工作集换出去，不做 GC。闲置期间帧循环和后台线程还会零零星星碰几页内存，
+    /// 刚回收完又会慢慢爬回十来 MB；闲着的时候隔一两秒轻量补一次，任务管理器上就一直是低位。
+    /// </summary>
+    public static void TrimWorkingSet()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        try
+        {
             // -1 / -1 是"由系统决定"的哨兵值，等价于 EmptyWorkingSet。
             SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
         }
